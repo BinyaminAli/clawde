@@ -11,7 +11,9 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading;
+#if !MAC
 using System.Windows.Forms;
+#endif
 using SpiderShared;
 
 namespace SpiderArena
@@ -45,6 +47,9 @@ namespace SpiderArena
         public bool Wrapped, Gone, Lured; public double NoCatchT;   // wrapped prey is dead: it cannot escape, and it falls instead of flying off
     }
 
+#if MAC
+    class FlyLayer { public IntPtr Handle; }
+#else
     class FlyLayer : Form
     {
         public FlyLayer() { FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; Text = "Arena prey"; AutoScaleMode = AutoScaleMode.None; }
@@ -59,6 +64,7 @@ namespace SpiderArena
         protected override void OnPaintBackground(PaintEventArgs e) { }
         protected override void OnPaint(PaintEventArgs e) { }
     }
+#endif
 
     static partial class Hub
     {
@@ -73,13 +79,29 @@ namespace SpiderArena
         static Random rng = new Random();
         static double R(double a, double b) { return a + rng.NextDouble() * (b - a); }
 
-        static void Log(string s) { try { File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "arenahub.log"), DateTime.Now.ToString("HH:mm:ss ") + s + "\r\n"); } catch { } }
+        static void Log(string s) { try { File.AppendAllText(Path.Combine(Plat.DataDir, "arenahub.log"), DateTime.Now.ToString("HH:mm:ss ") + s + "\r\n"); } catch { } }
 
         static double Speed = 1, lastWeatherTest = -99;   // time scale for accelerated testing; every client follows it
+#if MAC
+        static IntPtr macLayer;
+        // macOS: the hub lives on a background thread inside the app; its prey layer is created here, on the main thread
+        public static void StartInProcess(string[] args)
+        {
+            macLayer = MacPlat.CreateOverlay();
+            var t = new Thread(delegate () { try { Run(args); } catch (Exception e) { Log("hub: " + e); } });
+            t.IsBackground = true; t.Start();
+        }
+#else
         [STAThread]
         static void Main(string[] args)
         {
             try { if (!Native.SetProcessDpiAwarenessContext(new IntPtr(-4))) Native.SetProcessDPIAware(); } catch { }
+            Run(args);
+        }
+#endif
+
+        static void Run(string[] args)
+        {
             for (int i = 0; i + 1 < args.Length; i++) if (args[i] == "--speed") double.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out Speed);
             Speed = Math.Max(0.25, Math.Min(8, Speed));
             bool created;
@@ -147,7 +169,9 @@ namespace SpiderArena
             var sw = Stopwatch.StartNew(); double last = 0, idle = 0; bool ever = false;
             while (true)
             {
+#if !MAC
                 Application.DoEvents();
+#endif
                 double now = sw.Elapsed.TotalSeconds; double dt = now - last;
                 if (dt < 1 / 60.0) { Thread.Sleep(1); continue; }
                 if (dt > 0.2) dt = 0.2;
@@ -208,9 +232,16 @@ namespace SpiderArena
         }
         static void Scan()
         {
+#if MAC
+            var ms = MacPlat.Screens(); if (ms.Count > 0) mons = ms;
+            var occ = new List<double[]>();
+            foreach (var w in MacPlat.Windows()) if (w.R - w.L >= 40 && w.B - w.T >= 24) occ.Add(new double[] { w.L, w.T, w.R, w.B });
+            occluders = occ;
+#else
             tmpMon = new List<double[]>(); Native.EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, monCb, IntPtr.Zero);
             if (tmpMon.Count > 0) mons = tmpMon;
             tmpOcc = new List<double[]>(); Native.EnumWindows(winCb, IntPtr.Zero); occluders = tmpOcc;
+#endif
         }
 
         // ------------------------------------------------------------ perception
@@ -739,8 +770,13 @@ namespace SpiderArena
         static void SetupLayer()
         {
             layer = new FlyLayer(); cv = new Canvas();
+#if MAC
+            layer.Handle = macLayer;
+            FitLayer();
+#else
             FitLayer();
             layer.Show();
+#endif
         }
         static void FitLayer()
         {
@@ -749,7 +785,11 @@ namespace SpiderArena
             if (l == lmL && t == lmT && r == lmR && b == lmB) return;
             lmL = l; lmT = t; lmR = r; lmB = b;
             cv.Create((int)l, (int)t, (int)(r - l), (int)(b - t));
+#if MAC
+            MacPlat.SetFrame(layer.Handle, l, t, r, b);
+#else
             Native.SetWindowPos(layer.Handle, new IntPtr(-1), (int)l, (int)t, (int)(r - l), (int)(b - t), 0x0010);
+#endif
         }
         static void DrawFlies()
         {

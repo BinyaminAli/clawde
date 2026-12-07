@@ -96,6 +96,35 @@ namespace SpiderShared
         public bool Halo;
         uint curCol, curHalo;
 
+#if MAC
+        public void Create(int ox, int oy, int w, int h)
+        {
+            Free();
+            OX = ox; OY = oy; W = w; H = h;
+            bits = Marshal.AllocHGlobal(w * h * 4);
+            Px = (uint*)bits;
+            for (long i = 0, n = (long)w * h; i < n; i++) Px[i] = 0;
+            first = true; pX0 = 0; pY0 = 0; pX1 = -1; pY1 = -1;
+            ResetBox();
+        }
+        IntPtr bits;
+        public void Free() { if (bits != IntPtr.Zero) { Marshal.FreeHGlobal(bits); bits = IntPtr.Zero; Px = null; } }
+        void ResetBox() { X0 = int.MaxValue; Y0 = int.MaxValue; X1 = -1; Y1 = -1; }
+        public void BeginFrame()
+        {
+            if (pX1 >= pX0)
+                for (int y = pY0; y <= pY1; y++) { uint* row = Px + y * W; for (int x = pX0; x <= pX1; x++) row[x] = 0; }
+            ResetBox();
+        }
+        public void Present(IntPtr hwnd)
+        {
+            bool curEmpty = X1 < X0, prevEmpty = pX1 < pX0;
+            if (!first && curEmpty && prevEmpty) return;
+            MacPlat.Present(hwnd, Px, W, H);
+            first = false;
+            pX0 = X0; pY0 = Y0; pX1 = X1; pY1 = Y1;
+        }
+#else
         public void Create(int ox, int oy, int w, int h)
         {
             Free();
@@ -146,6 +175,7 @@ namespace SpiderShared
             first = false;
             pX0 = X0; pY0 = Y0; pX1 = X1; pY1 = Y1;
         }
+#endif
 
         void Mark(int x, int y) { if (x < X0) X0 = x; if (x > X1) X1 = x; if (y < Y0) Y0 = y; if (y > Y1) Y1 = y; }
 

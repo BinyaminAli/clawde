@@ -1,3 +1,4 @@
+#if !MAC
 // Launch splash: a small dark card where an orb web spins itself (frame, radials, then the spiral) with the spider
 // dropping to the hub, beside the name. Fades in, plays for about three seconds while the game starts, fades out.
 using System;
@@ -147,3 +148,5 @@ namespace DeskSpider
         }
     }
 }
+
+#endif

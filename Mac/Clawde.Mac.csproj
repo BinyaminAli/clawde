@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- macOS (Apple Silicon) build of Clawde: the same simulation sources, with the MAC platform layer. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RuntimeIdentifier>osx-arm64</RuntimeIdentifier>
+    <AssemblyName>Clawde</AssemblyName>
+    <RootNamespace>DeskSpider</RootNamespace>
+    <StartupObject>DeskSpider.Program</StartupObject>
+    <DefineConstants>$(DefineConstants);MAC</DefineConstants>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <NoWarn>$(NoWarn);CS0169;CS0414;CS0649;CS0168;CS0219;CS0162;CS8981;CA1416;SYSLIB1054</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Clawde/*.cs" />
+    <Compile Include="../Arena/Shared.cs;../Arena/Gfx.cs;../Arena/ArenaHub.cs;../Arena/Fauna.cs;../Arena/Weather.cs" />
+    <Compile Include="MacPlat.cs;MiniJson.cs" />
+  </ItemGroup>
+</Project>

@@ -6,6 +6,8 @@ A wireframe orb-weaver spider that lives on your Windows desktop. It walks along
 
 **Easiest:** download `Clawde-win.zip` from the [latest release](https://github.com/BinyaminAli/clawde/releases/latest), unzip it anywhere and run `Clawde\Clawde.exe` (keep the `Arena` folder next to it). Windows SmartScreen may warn because the exe is unsigned: click *More info → Run anyway*.
 
+**Mac (Apple Silicon):** download `Clawde-mac.zip` from the same release, unzip, then right-click `Clawde.app` and choose *Open* (it is unsigned). The spider lives in the menu bar (🕷). To let it see your windows, allow Clawde under System Settings → Privacy & Security → Screen Recording if asked. The Mac build is new: tell us what breaks.
+
 **Or** let PowerShell build and install it (adds a Start menu entry and the updater):
 
 Open PowerShell and run:

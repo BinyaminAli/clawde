@@ -130,7 +130,7 @@ namespace DeskSpider
         HashSet<string> published = new HashSet<string>();
         Dictionary<string, int> pubHash = new Dictionary<string, int>();
         float stateT, webT, pubForceT, hudT; int nextWebNet = 1; bool wasKo;
-        public static string BaseDir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
+        public static string BaseDir { get { return Plat.DataDir; } }
 
         public float Vigor
         {

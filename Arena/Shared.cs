@@ -4,7 +4,9 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+#if !MAC
 using System.Web.Script.Serialization;
+#endif
 
 namespace SpiderShared
 {
@@ -91,8 +93,37 @@ namespace SpiderShared
         }
     }
 
+    // Where logs, memory and per-machine state live: beside the exe on Windows, Application Support on macOS
+    public static class Plat
+    {
+        static string dir;
+        public static string DataDir
+        {
+            get
+            {
+                if (dir != null) return dir;
+#if MAC
+                string d = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library/Application Support/Clawde");
+                try { System.IO.Directory.CreateDirectory(d); } catch { }
+                dir = d;
+#else
+                dir = AppDomain.CurrentDomain.BaseDirectory;
+#endif
+                return dir;
+            }
+        }
+    }
+
     public static class J
     {
+#if MAC
+        public static Dictionary<string, object> Parse(string s)
+        {
+            try { return MiniJson.Parse(s) as Dictionary<string, object>; } catch { return null; }
+        }
+        public static string Str(object o) { return MiniJson.Write(o); }
+        public static T To<T>(string s) { throw new NotSupportedException("typed JSON is not used on macOS"); }
+#else
         static JavaScriptSerializer js = new JavaScriptSerializer { MaxJsonLength = int.MaxValue, RecursionLimit = 256 };
         public static Dictionary<string, object> Parse(string s)
         {
@@ -100,6 +131,7 @@ namespace SpiderShared
         }
         public static string Str(object o) { return js.Serialize(o); }
         public static T To<T>(string s) { return js.Deserialize<T>(s); }
+#endif
         public static object Get(Dictionary<string, object> m, string k) { object v; return m != null && m.TryGetValue(k, out v) ? v : null; }
         public static double D(Dictionary<string, object> m, string k, double def)
         {

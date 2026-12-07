@@ -4,12 +4,16 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
+#if !MAC
 using System.Drawing;
+#endif
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+#if !MAC
 using System.Windows.Forms;
+#endif
 using SpiderShared;
 
 namespace DeskSpider
@@ -46,7 +50,7 @@ namespace DeskSpider
         public static string LogName = "clawde.log";
         public static void Log(string s)
         {
-            try { File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, LogName), DateTime.Now.ToString("HH:mm:ss ") + s + "\r\n"); } catch { }
+            try { File.AppendAllText(Path.Combine(Plat.DataDir, LogName), DateTime.Now.ToString("HH:mm:ss ") + s + "\r\n"); } catch { }
         }
     }
 
@@ -97,8 +101,13 @@ namespace DeskSpider
         {
             RC old = V;
             Mons.Clear();
+#if MAC
+            foreach (var m in MacPlat.Screens()) Mons.Add(new RC((int)m[0], (int)m[1], (int)m[2], (int)m[3]));
+            if (Mons.Count == 0) Mons.Add(new RC(0, 0, 1440, 900));
+#else
             Native.EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, monCb, IntPtr.Zero);
             if (Mons.Count == 0) Mons.Add(new RC(0, 0, Screen.PrimaryScreen.Bounds.Width, Screen.PrimaryScreen.Bounds.Height));
+#endif
             int l = int.MaxValue, t = int.MaxValue, r = int.MinValue, b = int.MinValue;
             foreach (var m in Mons) { l = Math.Min(l, m.L); t = Math.Min(t, m.T); r = Math.Max(r, m.R); b = Math.Max(b, m.B); }
             V = new RC(l, t, r, b);
@@ -138,7 +147,16 @@ namespace DeskSpider
         public void Scan()
         {
             tmp = new List<Win>();
+#if MAC
+            foreach (var mw in MacPlat.Windows())
+            {
+                if (mw.R - mw.L < 40 || mw.B - mw.T < 24) continue;
+                var w = new Win(); w.H = new IntPtr(mw.Id); w.R = new RC((int)mw.L, (int)mw.T, (int)mw.R, (int)mw.B); w.Cls = mw.Owner;
+                tmp.Add(w);
+            }
+#else
             Native.EnumWindows(enumCb, IntPtr.Zero);
+#endif
             Wins = tmp;
             Prev = Cur; Cur = new Dictionary<IntPtr, Win>();
             foreach (var w in Wins) Cur[w.H] = w;
@@ -1705,6 +1723,9 @@ namespace DeskSpider
     }
 
     // ------------------------------------------------------------------ overlay window
+#if MAC
+    class Overlay { public IntPtr Handle; }
+#else
     class Overlay : Form
     {
         public Overlay()
@@ -1726,6 +1747,7 @@ namespace DeskSpider
         protected override void OnPaintBackground(PaintEventArgs e) { }
         protected override void OnPaint(PaintEventArgs e) { }
     }
+#endif
 
     // ------------------------------------------------------------------ game
     partial class Game
@@ -1741,7 +1763,9 @@ namespace DeskSpider
         public Node CastA, CastB; public float CastT;
         public float Scale = 1.3f; public bool HaloOn = true, Paused; public int SimSpeed = 1;
 
+#if !MAC
         NotifyIcon tray; ContextMenuStrip menu;
+#endif
         Stopwatch sw = Stopwatch.StartNew(); double last;
         V2 cursor, lastCursor, cursorVel; bool dragSpider; Node dragNode; V2 grabOff;
         bool hoverSpider; Spring hoverSpring; bool cursorHand;
@@ -1759,12 +1783,19 @@ namespace DeskSpider
 
             World.ScanMonitors();
             Form = new Overlay();
+#if MAC
+            Form.Handle = MacPlat.CreateOverlay();
+            World.Self = Form.Handle;
+            ResizeCanvas();
+            BuildMacMenu();
+#else
             IntPtr h = Form.Handle;
             World.Self = h;
             ResizeCanvas();
             Form.MouseDown += OnMouseDown;
             Form.MouseUp += OnMouseUp;
             BuildTray();
+#endif
 
             RC pm = World.Mons[0];
             foreach (var m in World.Mons) if (m.Contains(0, 0)) pm = m;
@@ -1773,19 +1804,70 @@ namespace DeskSpider
             Sp.Mode = SMode.Fall; Sp.Rope = true; Sp.RopeP = new V2(x, pm.T); Sp.RopeH = IntPtr.Zero; Sp.RopeSide = 10; Sp.RopeLen = 15; Sp.RopeMode = 1;
             Br = new Brain(this, Sp);
             if (Debug) { Br.ForceBuild = true; SimSpeed = 3; }
+#if MAC
+            NetStart();
+#else
             Native.timeBeginPeriod(1);
             NetStart();
             Application.Idle += OnIdle;
+#endif
         }
 
         void ResizeCanvas()
         {
             int w = World.V.R - World.V.L, h = World.V.B - World.V.T;
             Cv.Create(World.V.L, World.V.T, w, h);
+#if MAC
+            MacPlat.SetFrame(Form.Handle, World.V.L, World.V.T, World.V.R, World.V.B);
+#else
             Native.SetWindowPos(Form.Handle, new IntPtr(-1), World.V.L, World.V.T, w, h, 0x0010);
+#endif
         }
 
         // ---------------- tray
+#if MAC
+        void BuildMacMenu()
+        {
+            var menu = MacPlat.NewMenu();
+            MacPlat.AddItem(menu, "Release a fly", delegate { if (Online) Send(new Dictionary<string, object> { { "type", "spawn_fly" } }); else SpawnFly(); });
+            MacPlat.AddItem(menu, "Release 10 flies", delegate { if (Online) Send(new Dictionary<string, object> { { "type", "spawn_flies" }, { "count", 10 } }); else for (int i = 0; i < 10; i++) SpawnFly(); });
+            MacPlat.AddItem(menu, "Build a web now", delegate { if (Br.BuildingWeb != null) M.Log("menu: already building"); else { Br.ForceBuild = true; Br.Restart(); } });
+            MacPlat.AddItem(menu, "Invite a mate", delegate { if (Male == null) mForce = true; else M.Log("menu: a male is already here"); });
+            MacPlat.AddItem(menu, "Skip ahead 6 hours", delegate { Send(new Dictionary<string, object> { { "type", "clock_test" } }); });
+            MacPlat.AddItem(menu, "Change the weather", delegate { Send(new Dictionary<string, object> { { "type", "weather_test" } }); });
+            MacPlat.AddItem(menu, "Clear all webs", delegate { ClearWebs(); });
+            var size = MacPlat.AddSubmenu(menu, "Spider size");
+            foreach (var kv in new KeyValuePair<string, float>[] {
+                new KeyValuePair<string,float>("Small", 1.0f), new KeyValuePair<string,float>("Medium", 1.3f),
+                new KeyValuePair<string,float>("Large", 1.8f), new KeyValuePair<string,float>("Huge", 2.5f) })
+            {
+                float s = kv.Value;
+                MacPlat.AddItem(size, kv.Key, delegate { Scale = s; Sp.SetScale(BodyScale); });
+            }
+            var speed = MacPlat.AddSubmenu(menu, "Simulation speed");
+            foreach (int sv in new int[] { 1, 2, 4 }) { int v = sv; MacPlat.AddItem(speed, v + "x", delegate { SimSpeed = v; }); }
+            IntPtr halo = IntPtr.Zero, pause = IntPtr.Zero;
+            halo = MacPlat.AddItem(menu, "Contrast outline", delegate { HaloOn = !HaloOn; MacPlat.SetChecked(halo, HaloOn); });
+            MacPlat.SetChecked(halo, HaloOn);
+            pause = MacPlat.AddItem(menu, "Pause", delegate { Paused = !Paused; MacPlat.SetChecked(pause, Paused); });
+            MacPlat.AddSeparator(menu);
+            MacPlat.AddItem(menu, "Quit", delegate { Net.Stop(); MacPlat.Quit(); });
+            MacPlat.InstallStatusMenu("\uD83D\uDD77", menu);
+        }
+
+        // one frame of the Mac main loop
+        public void MacFrame()
+        {
+            double now = sw.Elapsed.TotalSeconds;
+            float dt = (float)Math.Min(0.05, Math.Max(0.001, now - last)); last = now;
+            try
+            {
+                if (!Paused) for (int k = 0, steps = Online ? TimeScale : SimSpeed; k < steps; k++) Update(dt);
+                Render();
+            }
+            catch (Exception ex) { M.Log(ex.ToString()); }
+        }
+#else
         void BuildTray()
         {
             menu = new ContextMenuStrip();
@@ -1870,14 +1952,19 @@ namespace DeskSpider
                 if (sw.Elapsed.TotalSeconds - now < 0.004) Thread.Sleep(Paused ? 30 : 2);
             }
         }
+#endif
 
         void Update(float dt)
         {
             FrameNo++; Dt = dt; Time += dt;
             monTimer -= dt;
+#if MAC
+            if (monTimer <= 0) { monTimer = 3; MacPlat.RefreshScreens(); if (World.ScanMonitors()) ResizeCanvas(); }
+#else
             if (monTimer <= 0) { monTimer = 3; if (World.ScanMonitors()) ResizeCanvas(); }
             topTimer -= dt;
             if (topTimer <= 0) { topTimer = 2; Native.SetWindowPos(Form.Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0013); }
+#endif
             World.Scan();
             foreach (var w in Webs)
                 foreach (var n in w.Nodes)
@@ -1892,9 +1979,9 @@ namespace DeskSpider
             Sp.UpdateShed(dt); UpdateHusks(dt); UpdateGrowth(dt); UpdateBrood(dt); UpdateMale(dt);
             Br.Update(dt);
             NetUpdate(dt);
-            if (Debug && FrameNo % 30 == 0 && File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "break.flag")))
+            if (Debug && FrameNo % 30 == 0 && File.Exists(Path.Combine(Plat.DataDir, "break.flag")))
             {
-                File.Delete(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "break.flag"));
+                File.Delete(Path.Combine(Plat.DataDir, "break.flag"));
                 if (Br.MyWeb != null) { int n = 0; foreach (var sp2 in Br.MyWeb.Springs) if (sp2.Active && M.Chance(0.12f)) { Break(sp2); n++; } M.Log("DEBUG broke " + n); }
             }
             dbgT -= dt;
@@ -1907,7 +1994,7 @@ namespace DeskSpider
                     Sp.Rest == null ? "null" : (Sp.Rest.Nd != null ? "node" : Sp.Rest.Hwnd + ":" + Sp.Rest.Side), planted, Webs.Count, ActiveSprings.Count, Br.State, World.Segs.Count, World.Wins.Count, Br.Mood, Health, Stamina, Energy, Online));
             }
         }
-        float dbgT; public bool Debug = File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "debug.flag"));
+        float dbgT; public bool Debug = File.Exists(Path.Combine(Plat.DataDir, "debug.flag"));
 
         public void RebuildActiveNow() { RebuildActive(); }
         void RebuildActive()
@@ -1917,12 +2004,25 @@ namespace DeskSpider
         }
 
         // ---------------- input
+#if MAC
+        bool LDown() { return MacPlat.LeftDown(); }
+        bool macWasDown;
+#else
         bool LDown() { return (Native.GetAsyncKeyState(0x01) & 0x8000) != 0; }
+#endif
 
         void UpdateInput(float dt)
         {
+#if MAC
+            double mx, my; MacPlat.Cursor(out mx, out my);
+            cursor = new V2((float)mx, (float)my);
+            bool down = LDown();
+            if (down && !macWasDown) LeftPress();     // the overlay only takes the click when the cursor is over silk or spider
+            macWasDown = down;
+#else
             Native.POINT cp; Native.GetCursorPos(out cp);
             cursor = new V2(cp.X, cp.Y);
+#endif
             cursorVel = V2.Lerp(cursorVel, (cursor - lastCursor) / Math.Max(dt, 0.001f), 0.5f);
             lastCursor = cursor;
             if (dragSpider)
@@ -1950,9 +2050,14 @@ namespace DeskSpider
                 }
             }
             bool hand = hoverSpider || hoverSpring != null || dragSpider || dragNode != null;
+#if MAC
+            if (hand != cursorHand) { cursorHand = hand; MacPlat.SetClickThrough(Form.Handle, !hand); }
+#else
             if (hand != cursorHand) { cursorHand = hand; Form.Cursor = hand ? Cursors.Hand : Cursors.Default; }
+#endif
         }
 
+#if !MAC
         void OnMouseDown(object s, MouseEventArgs e)
         {
             if (e.Button == MouseButtons.Right)
@@ -1961,6 +2066,13 @@ namespace DeskSpider
                 return;
             }
             if (e.Button != MouseButtons.Left) return;
+            LeftPress();
+        }
+        void OnMouseUp(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) EndDrag(); }
+#endif
+
+        void LeftPress()
+        {
             if (hoverSpider)
             {
                 dragSpider = true; grabOff = Sp.Pos - cursor; Sp.GrabTarget = Sp.Pos; Sp.StartGrab();
@@ -1971,8 +2083,6 @@ namespace DeskSpider
                 dragNode.Held = true; dragNode.HoldP = cursor;
             }
         }
-        void OnMouseUp(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) EndDrag(); }
-
         void EndDrag()
         {
             if (dragSpider) { dragSpider = false; DisplacedT = Time; if (Sp.Mode == SMode.Grab) Sp.Release(cursorVel); }
@@ -2677,8 +2787,10 @@ namespace DeskSpider
         [STAThread]
         static void Main(string[] args)
         {
+#if !MAC
             try { if (!Native.SetProcessDpiAwarenessContext(new IntPtr(-4))) Native.SetProcessDPIAware(); }
             catch { try { Native.SetProcessDPIAware(); } catch { } }
+#endif
             string name = "Clawde"; int[] rgb = { 217, 119, 87 };   // Claude orange
             for (int i = 0; i + 1 < args.Length; i++)
             {
@@ -2696,6 +2808,22 @@ namespace DeskSpider
             using (var mtx = new Mutex(true, "Clawde_" + safe, out created))
             {
                 if (!created) return;
+#if MAC
+                MacPlat.Init();
+                SpiderArena.Hub.StartInProcess(args);       // the arena hub runs on a thread inside the app on macOS
+                var g = new Game(); g.Name = name; g.Rgb = rgb;
+                g.Start();
+                var clock = Stopwatch.StartNew();
+                while (true)
+                {
+                    double t0 = clock.Elapsed.TotalSeconds;
+                    MacPlat.Pump();
+                    g.MacFrame();
+                    MacPlat.Flush();
+                    double spent = clock.Elapsed.TotalSeconds - t0;
+                    if (spent < 1 / 60.0) Thread.Sleep((int)((1 / 60.0 - spent) * 1000));
+                }
+#else
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.ThreadException += delegate (object s, ThreadExceptionEventArgs e) { M.Log(e.Exception.ToString()); };
@@ -2703,6 +2831,7 @@ namespace DeskSpider
                 var g = new Game(); g.Name = name; g.Rgb = rgb;
                 g.Start();
                 Application.Run(g.Form);
+#endif
             }
         }
     }

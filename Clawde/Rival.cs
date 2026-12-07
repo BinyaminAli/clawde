@@ -140,6 +140,7 @@ namespace DeskSpider
                 if (Energy < 15) v *= 0.8f;
                 if (Health < 30) v *= 0.85f;
                 v *= 1 - 0.07f * Sp.LostLegs;
+                v *= 1 - 0.4f * SoftFactor;           // freshly moulted: soft and slow
                 return Math.Max(0.4f, v);
             }
         }
@@ -709,6 +710,17 @@ namespace DeskSpider
             raidCd -= dt;
             mindT -= dt; if (mindT > 0) return; mindT = 0.25f;
             if (!g.Online || g.Ko || sp.Mode != SMode.Walk) return;
+            // a strand of my web just went: drop what I'm doing (if it's nothing urgent) and go and see
+            if (MyWeb != null && g.LastOwnBreakT > HandledBreakT && Prio == 0 && BuildingWeb == null)
+            {
+                HandledBreakT = g.Time; repairT = 0;
+                if (State == "wander" || State == "day-retreat" || State == "drink" || State == "groom" || State == "patrol" || State == "pluck")
+                {
+                    Cleanup(); stack.Clear(); waiting = false; stack.Push(Life());
+                    M.Log("felt its web tear, going to fix it");
+                    return;
+                }
+            }
             // a construction site turns out to be someone else's: give way to a more advanced web
             if (BuildingWeb != null && BuildingWeb.Hub != null)
             {

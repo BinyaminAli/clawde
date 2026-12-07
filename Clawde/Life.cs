@@ -17,11 +17,28 @@ namespace DeskSpider
         public V2 CursorPos { get { return fakeLoomT > 0 ? fakeC : cursor; } }
         public V2 CursorVel { get { return fakeLoomT > 0 ? fakeV : cursorVel; } }
         // debug: loom_<name>.flag swoops a phantom cursor at the spider
-        float fakeLoomT, loomCheckT; V2 fakeC, fakeV;
+        float fakeLoomT, loomCheckT, carryT; V2 fakeC, fakeV, carryFrom, carryTo;
         void FakeLoom(float dt)
         {
             if (fakeLoomT > 0) { fakeLoomT -= dt; fakeC += fakeV * dt; }
+            if (carryT > 0)
+            {
+                carryT -= dt; Sp.GrabTarget = V2.Lerp(carryTo, carryFrom, Math.Max(0, carryT / 1.5f));
+                if (carryT <= 0 && Sp.Mode == SMode.Grab) { Sp.Release(new V2(0, 0)); DisplacedT = Time; }
+            }
             loomCheckT -= dt; if (loomCheckT > 0 || !Debug) return; loomCheckT = 1;
+            string bf = System.IO.Path.Combine(BaseDir, "build_" + Name + ".flag");
+            if (System.IO.File.Exists(bf)) { try { System.IO.File.Delete(bf); } catch { } M.Log("debug: menu 'Build a web now'"); Br.ForceBuild = true; Br.Restart(); }
+            string kf = System.IO.Path.Combine(BaseDir, "carry_" + Name + ".flag");
+            if (System.IO.File.Exists(kf) && carryT <= 0)
+            {
+                // debug: pick the spider up and carry it ~900 px away, like a user drag
+                try { System.IO.File.Delete(kf); } catch { }
+                carryFrom = Sp.Pos; carryTo = new V2(Sp.Pos.X > World.V.L + (World.V.R - World.V.L) / 2 ? Sp.Pos.X - 900 : Sp.Pos.X + 900, World.V.T + 400);
+                carryT = 1.5f; Sp.GrabTarget = Sp.Pos; Sp.StartGrab(); M.Log("debug: carried off");
+            }
+            string mf = System.IO.Path.Combine(BaseDir, "moult_" + Name + ".flag");
+            if (System.IO.File.Exists(mf)) { try { System.IO.File.Delete(mf); } catch { } if (Stage < AdultStage) { Growth = 1; M.Log("debug: ready to moult"); } }
             string cf = System.IO.Path.Combine(BaseDir, "cut_" + Name + ".flag");
             string ff = System.IO.Path.Combine(BaseDir, "cutframe_" + Name + ".flag");
             bool frameOnly = System.IO.File.Exists(ff);
@@ -41,6 +58,7 @@ namespace DeskSpider
             M.Log("debug: phantom cursor swoop");
         }
         public bool MouseBusy { get { return dragSpider || dragNode != null || LDown(); } }
+        public float DisplacedT = -999;
 
         // ---------------- prey remains: sucked-dry husks are cut loose and dropped; wrapped bundles fall when their strand goes
         public List<Husk> Husks = new List<Husk>();
@@ -55,7 +73,7 @@ namespace DeskSpider
 
         void UpdateHusks(float dt)
         {
-            FakeLoom(dt); NotePrey(dt);
+            FakeLoom(dt); NotePrey(dt); DecayAbandoned(dt);
             for (int i = Husks.Count - 1; i >= 0; i--)
             {
                 var h = Husks[i]; h.T += dt;
@@ -99,10 +117,11 @@ namespace DeskSpider
         }
 
         // ---------------- silk recycling: eating a strand returns part of its protein (hub-verified)
+        public float LastOwnBreakT = -999; bool eatingSilk;
         public void EatSilk(Spring s)
         {
             if (!s.Active) return;
-            Break(s);
+            eatingSilk = true; Break(s); eatingSilk = false;
             if (Online && s.W.NetId != null)
                 Send(new Dictionary<string, object> { { "type", "silk_eaten" }, { "web", s.W.NetId }, { "springs", new int[] { s.Id } } });
             else if (!Online) Energy = Math.Min((float)Rules.MaxEnergy, Energy + V2.Dist(s.A.P, s.B.P) * (float)(Rules.SilkEnergyPerPx * Rules.SilkRecycle));
@@ -126,6 +145,26 @@ namespace DeskSpider
         float exploreUntil = -1;
         public void AvoidSite(V2 p, float secs) { var a = new Avoid(); a.P = p; a.Until = Time + secs; avoids.Add(a); avoids.RemoveAll(x => x.Until < Time); }
         public void Explore(float secs) { exploreUntil = Time + secs; }
+        public bool Exploring { get { return Time < exploreUntil; } }
+
+        // An abandoned web isn't magicked away: it hangs there, collecting dust and tearing bit by bit.
+        public void Abandon(Web w)
+        {
+            if (w == null || w.Dragline) return;
+            w.Abandoned = true; w.Building = false;
+            if (Br.MyWeb == w) Br.MyWeb = null;
+        }
+        void DecayAbandoned(float dt)
+        {
+            foreach (var w in Webs)
+            {
+                if (!w.Abandoned) continue;
+                w.DecayT -= dt; if (w.DecayT > 0) continue;
+                w.DecayT = M.R(3, 9);
+                var live = new List<Spring>(); foreach (var s in w.Springs) if (s.Active) live.Add(s);
+                if (live.Count > 0) Break(live[M.Rng.Next(live.Count)]);
+            }
+        }
         float SiteFactor(V2 hub)
         {
             float f = 1f;
@@ -176,34 +215,35 @@ namespace DeskSpider
         // shadow grow; repeated harmless passes habituate them.
         bool Loom(float dt)
         {
-            startle = Math.Min(1f, startle + dt / 60f);
+            startle = Math.Min(1f, startle + dt / 90f);
             if (g.MouseBusy || sp.Mode != SMode.Walk) return false;
             V2 c = g.CursorPos, v = g.CursorVel;
             float d = V2.Dist(c, sp.Pos);
             float closing = V2.Dot(v, (sp.Pos - c).Norm());
             // anything brushing past right next to it always gets a flinch, whatever it is doing
-            if (d < 50 && v.Len > 120 && g.Time > flinchCd) { flinchCd = g.Time + 0.8f; sp.Flinch = 0.25f; }
+            if (d < 35 && v.Len > 250 && g.Time > flinchCd) { flinchCd = g.Time + 2f; sp.Flinch = 0.25f; }
             if (Prio >= 4 || g.Time < startleCd) return false;
-            if (d > 90 + 110 * startle) return false;
-            if (closing < 300 + (1 - startle) * 500) return false;
-            startleCd = g.Time + 2;
+            if (d > 40 + 90 * startle) return false;                     // only a real lunge at it counts, not ordinary mouse traffic
+            if (closing < 550 + (1 - startle) * 600) return false;
+            startleCd = g.Time + 2.5f;
             if (BuildingWeb != null)
             {
-                // mid-construction: don't abandon the work, just freeze for a moment
-                if (d < 120) { sp.Flinch = 0.3f; startle = Math.Max(0.35f, startle * 0.85f); }
+                // mid-construction: it stops dead, holds still, then carries on
+                sp.PauseT = M.R(1.5f, 3.5f); sp.Flinch = 0.3f; startle = Math.Max(0.3f, startle * 0.8f);
+                M.Log("STARTLE: stops dead mid-build");
                 return false;
             }
             bool onSilk = sp.Rest != null && (sp.Rest.Nd != null || sp.Rest.Sp != null);
             IEnumerator beh; string mood;
             if (onSilk && MyWeb != null && State == "hub")
             {
-                if (d < 90 && M.Chance(0.5f)) { beh = DropAway(); mood = "drop"; }
+                if (d < 70) { beh = DropAway(); mood = "drop"; }
                 else { beh = Shake(MyWeb, c); mood = "web-flex"; }
             }
             else if (onSilk) { beh = DropAway(); mood = "drop"; }
-            else if (d < 110) { beh = Flee(c); mood = "flee"; }
-            else { beh = Still(M.R(1.5f, 4f)); mood = "freeze"; }
-            startle = Math.Max(0.35f, startle * 0.85f);
+            else if (d < 90) { beh = Flee(c); mood = "flee"; }
+            else { beh = Still(M.R(1f, 2.5f)); mood = "freeze"; }
+            startle = Math.Max(0.3f, startle * 0.8f);
             Cleanup(); stack.Clear(); waiting = false;
             stack.Push(Wrap(beh, 4, mood));
             M.Log("STARTLE " + mood + ": cursor " + (int)d + "px closing at " + (int)closing + "px/s (sensitivity " + startle.ToString("0.00") + ")");
@@ -229,10 +269,13 @@ namespace DeskSpider
         IEnumerator DropAway()
         {
             State = "drop";
-            if (sp.Mode == SMode.Walk) { sp.ForceDescend = true; sp.StartFall(true); }
-            float t = 0; while (sp.Mode != SMode.Walk && t < 8) { t += g.Dt; yield return null; }
-            sp.ForceDescend = false;
-            yield return Still(M.R(3, 8));
+            if (sp.Mode == SMode.Walk) sp.StartFall(true);       // lets go: a short drop on the safety line
+            sp.Limp = true;                                         // hangs dead still, legs drawn in
+            float t = 0, hang = M.R(3, 7);
+            while (t < hang && sp.Mode != SMode.Walk) { if (sp.Interrupted) { sp.Limp = false; yield break; } t += g.Dt; yield return null; }
+            sp.Limp = false; sp.ClimbBack = true;                   // then hauls itself back up the line
+            t = 0; while (sp.Mode != SMode.Walk && t < 25) { if (sp.Interrupted) break; t += g.Dt; yield return null; }
+            sp.ClimbBack = false;
         }
 
         IEnumerator Flee(V2 from)

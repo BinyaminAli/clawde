@@ -29,31 +29,9 @@ jobs:
             Clawde/Clawde.exe
             Arena/ArenaHub.exe
 
-  mac:
-    runs-on: macos-latest    # Apple Silicon (arm64)
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
-      - name: Publish (osx-arm64, self-contained single file)
-        run: dotnet publish Mac/Clawde.Mac.csproj -c Release -o out
-      - name: Bundle Clawde.app
-        run: |
-          mkdir -p Clawde.app/Contents/MacOS
-          cp out/Clawde Clawde.app/Contents/MacOS/Clawde
-          cp Mac/Info.plist Clawde.app/Contents/Info.plist
-          chmod +x Clawde.app/Contents/MacOS/Clawde
-          codesign --force --deep -s - Clawde.app
-          ditto -c -k --keepParent Clawde.app Clawde-mac.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mac
-          path: Clawde-mac.zip
-
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [windows, mac]
+    needs: [windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -61,8 +39,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v1.${{ github.run_number }}" win/Clawde-win.zip win/Clawde/Clawde.exe win/Arena/ArenaHub.exe mac/Clawde-mac.zip \
+          gh release create "v1.${{ github.run_number }}" win/Clawde-win.zip win/Clawde/Clawde.exe win/Arena/ArenaHub.exe \
             -R "${{ github.repository }}" \
             --title "Clawde v1.${{ github.run_number }}" \
-            --notes "Built from ${GITHUB_SHA::7}. Windows: download Clawde-win.zip, unzip, run Clawde\Clawde.exe. Mac (Apple Silicon): download Clawde-mac.zip, unzip, right-click Clawde.app > Open." \
+            --notes "Built from ${GITHUB_SHA::7}. Windows: download Clawde-win.zip, unzip, run Clawde\Clawde.exe." \
             --latest

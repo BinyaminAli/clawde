@@ -1041,17 +1041,34 @@ namespace DeskSpider
         IEnumerator Shelter()
         {
             State = "shelter";
+            // an orb weaver with a web doesn't flee the rain: it tucks under the nearest cover beside the web,
+            // or simply hunkers on the hub with its legs drawn in, and goes back out when the rain eases
+            var w = MyWeb; bool hasWeb = w != null && w.Hub != null && Usable(w);
+            V2 from = hasWeb ? w.Hub.P : sp.Pos;
+            float reach = hasWeb ? 320 : 600;
             Seg best = null; float bd = float.MaxValue; float along = 0;
             foreach (var s in g.World.Segs)
             {
-                if (!s.Hz || s.N.Y < 0.5f || s.Len < 30) continue;          // undersides of windows: a roof overhead
-                float a = M.Clamp(s.Along(sp.Pos), s.A + 10, s.B - 10);
-                float d = V2.Dist(s.At(a), sp.Pos);
+                if (s.Len < 30) continue;
+                bool roof = s.Hz && s.N.Y > 0.5f;                              // underside of a window: a roof overhead
+                if (!roof && !hasWeb) continue;
+                float a = M.Clamp(s.Along(from), s.A + 10, s.B - 10);
+                float d = V2.Dist(s.At(a), from) * (roof ? 0.6f : 1f);
                 if (d < bd) { bd = d; best = s; along = a; }
             }
-            if (best != null && bd < 1500) yield return GoSurf(best, along, 105);
+            if (best != null && bd < reach)
+            {
+                M.Log(hasWeb ? "tucking in beside the web out of the rain" : "looking for cover from the rain");
+                yield return GoSurf(best, along, 90);
+            }
+            else M.Log("hunkering down in the rain");
             float t = 0;
-            while (t < 240 && g.Rain > 0.15f) { if (sp.Interrupted) yield break; t += g.Dt; yield return null; }
+            while (t < 240 && g.Rain > 0.15f)
+            {
+                if (sp.Interrupted) yield break;
+                if (hasWeb && g.Rain < 0.5f && g.CaughtFresh(w) != null) { shelterCd = g.Time + 90; M.Log("felt prey in the web, braving the drizzle"); yield break; }
+                t += g.Dt; yield return null;
+            }
         }
 
         // ---------------- day rhythm: by day an orb weaver waits in a sheltered retreat, feeling its web for prey

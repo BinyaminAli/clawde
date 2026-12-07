@@ -58,9 +58,9 @@ namespace SpiderShared
         public static double MaxHealth = 100, MaxStamina = 100, MaxEnergy = 100;
         public static double StaminaRegen = 9;        // per second
         public static double RushDrain = 14;          // stamina per second while moving faster than 1.4x WalkSpeed
-        public static double EnergyDecay = 0.08;      // per second
+        public static double EnergyDecay = 0.11;      // per second
         public static double SilkEnergyPerPx = 0.004; // energy per pixel of new silk
-        public static double FlyEnergy = 20;
+        public static double FlyEnergy = 12;
         public static double SilkRecycle = 0.6;       // fraction of a strand's silk cost recovered when its owner eats it
         public static double EatTime = 3;             // seconds between claim and eat
         public static double HealthRegen = 0.4;       // per second while energy > 25

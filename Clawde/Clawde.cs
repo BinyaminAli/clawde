@@ -1449,7 +1449,7 @@ namespace DeskSpider
                 sp.HasUp = true; sp.UpOverride = new V2(1, 0); sp.Facing = hubFacing;
                 if (g.MaleBusy) { sp.HasFocus = true; sp.Focus = g.Male.Pos; t = Math.Min(t, leave - 5); yield return null; continue; }   // a suitor plucking at the edge: she holds still and attends
                 var f = g.CaughtOn(w);
-                if (f != null && !f.Wrapped && ((g.Energy > 82 && Larder(w) >= 4) || g.Energy > 96))
+                if (f != null && !f.Wrapped && g.Energy > 98 && Larder(w) >= 6)
                 {
                     // gorged and the larder is full: let it struggle free
                     f.Ignored = true; if (f.NetId < 0 || ignoredLog.Add(f.NetId)) M.Log("full, ignoring a " + f.Kind + " in the web");
@@ -1683,7 +1683,7 @@ namespace DeskSpider
                 }
                 f.Wrapped = true; f.Wrap = 1; sp.Wiggle = false;
                 w.Catches++; w.LastCatchT = g.Time; w.Idle = 0;
-                if (g.Energy > 82 && g.Online && f.NetId >= 0)
+                if (g.Energy > 96 && g.Online && f.NetId >= 0)
                 {
                     // not hungry: leave the bundle hanging in the web for later
                     g.Send(new Dictionary<string, object> { { "type", "wrap_fly" }, { "fly", f.NetId } });
@@ -2651,7 +2651,7 @@ namespace DeskSpider
         {
             Fly stored = null;
             foreach (var f in Flies) if (!f.Dead && !f.Taken && !f.Ignored && f.Sp != null && f.Sp.W == w) { if (!f.Wrapped) return f; if (stored == null) stored = f; }
-            return Energy < 60 ? stored : null;   // the larder: wrapped prey is eaten once hungry again
+            return Energy < 82 ? stored : null;   // the larder: wrapped prey is eaten once there is room again
         }
 
         void UpdateFlies(float dt)

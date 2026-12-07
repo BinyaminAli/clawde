@@ -13,8 +13,8 @@ namespace DeskSpider
     {
         public Spider Male;
         const int MApproach = 0, MCourt = 1, MEnter = 2, MMate = 3, MFlee = 4;
-        int ms, mTries; float mt, mPluckT, mDecideT, maleCd = M.R(900, 1800); Node mTarget; bool mDecided, mForce;
-        uint cMale = Canvas.Col(255, 120, 62, 28), cMaleDim = Canvas.Col(150, 120, 62, 28);
+        int ms, mTries; float mt, mPluckT, mDecideT, maleCd = M.R(300, 720); Node mTarget; bool mDecided, mForce;
+        uint cMale = Canvas.Col(255, 175, 98, 52), cMaleDim = Canvas.Col(150, 175, 98, 52);
 
         public bool MaleBusy { get { return Male != null && ms >= MCourt && ms <= MMate; } }
 
@@ -22,7 +22,7 @@ namespace DeskSpider
         {
             var w = Br.MyWeb;
             if (w == null || !w.Complete || !Br.Usable(w) || Rain > 0.1f) return false;
-            return mForce || (Stage >= AdultStage && SacsLeft <= 0 && Gravid <= 0.01f);
+            return mForce || (Stage >= AdultStage - 1 && SacsLeft <= 0 && Gravid <= 0.01f);   // subadult females already draw suitors
         }
 
         void SpawnMale()
@@ -79,8 +79,9 @@ namespace DeskSpider
                 maleCd -= dt;
                 if (maleCd <= 0 || mForce)
                 {
-                    maleCd = M.R(1200, 3000);
-                    if (CanSpawnMale()) SpawnMale(); else mForce = false;
+                    maleCd = M.R(900, 1800);
+                    if (CanSpawnMale()) SpawnMale();
+                    else { if (mForce) M.Log("MATE: a male needs a finished web (and dry weather) to find her"); mForce = false; }
                 }
                 return;
             }

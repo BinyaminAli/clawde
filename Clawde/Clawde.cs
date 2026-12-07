@@ -1793,7 +1793,9 @@ namespace DeskSpider
             menu.Items.Add("Change the weather", null, delegate { Send(new Dictionary<string, object> { { "type", "weather_test" } }); });
             menu.Items.Add("Summon a wasp", null, delegate { Send(new Dictionary<string, object> { { "type", "spawn_creature" }, { "kind", "wasp" } }); });
             menu.Items.Add("Release a fly", null, delegate { if (Online) Send(new Dictionary<string, object> { { "type", "spawn_fly" } }); else SpawnFly(); });
+            menu.Items.Add("Release 10 flies", null, delegate { if (Online) Send(new Dictionary<string, object> { { "type", "spawn_flies" }, { "count", 10 } }); else for (int i = 0; i < 10; i++) SpawnFly(); });
             menu.Items.Add("Build a web now", null, delegate { if (Br.BuildingWeb != null) M.Log("menu: already building"); else { Br.ForceBuild = true; Br.Restart(); } });
+            menu.Items.Add("Invite a mate", null, delegate { if (Male == null) mForce = true; else M.Log("menu: a male is already here"); });
             menu.Items.Add("Clear all webs", null, delegate { ClearWebs(); });
             string upd = Path.GetFullPath(Path.Combine(BaseDir, @"..\update.ps1"));
             if (File.Exists(upd))

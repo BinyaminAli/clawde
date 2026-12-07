@@ -429,6 +429,7 @@ namespace SpiderArena
                     }
                     break;
                 case "spawn_fly": flyTimer = 0; break;
+                case "spawn_flies": { int n = Math.Max(1, Math.Min(20, J.I(m, "count", 10))); if (mons.Count > 0) for (int i = 0; i < n; i++) SpawnFly(0.5); Log("released " + n + " flies"); } break;
                 case "clock_test": if (T - lastWeatherTest > 2) { lastWeatherTest = T; hourOffset += 6; Log("clock shifted: now " + Math.Round(Hour, 1) + "h"); } break;
                 case "weather_test": if (T - lastWeatherTest > 5) { lastWeatherTest = T; weatherT = 0; } break;
                 case "spawn_creature": if (wasps.Count == 0) { waspTimer = 0; waspForced = true; } break;
@@ -597,6 +598,19 @@ namespace SpiderArena
             return t >= 0 && t <= 1 && u >= 0 && u <= 1;
         }
 
+        static void SpawnFly(double lured)
+        {
+            var m = mons[rng.Next(mons.Count)];
+            var f = new HFly(); f.Id = nextFly++;
+            f.Lured = rng.NextDouble() < lured;                                   // some insects are drawn to the glint of silk
+            f.Kind = Light < 0.35 && rng.NextDouble() < 0.8 ? "moth" : (rng.NextDouble() < 0.12 ? "moth" : "fly");
+            f.X = R(m[0] + 20, m[2] - 20); f.Y = m[1] + 3;
+            if (rng.Next(2) == 0) { f.X = rng.Next(2) == 0 ? m[0] + 3 : m[2] - 4; f.Y = R(m[1] + 20, m[3] - 80); }
+            double cx = (m[0] + m[2]) / 2 - f.X, cy = (m[1] + m[3]) / 2 - f.Y, cl = Math.Max(1, Math.Sqrt(cx * cx + cy * cy));
+            f.VX = cx / cl * 100; f.VY = cy / cl * 100;
+            flies.Add(f);
+        }
+
         static void Flies(double dt)
         {
             if (mons.Count == 0) return;
@@ -605,16 +619,7 @@ namespace SpiderArena
             if (flyTimer <= 0 && clients.Count > 0 && rng.NextDouble() > rain * 0.85)
             {
                 flyTimer = R(Rules.FlySpawnMin, Rules.FlySpawnMax);
-                if (freeCount < Rules.MaxFlies)
-                {
-                    var m = mons[rng.Next(mons.Count)];
-                    var f = new HFly(); f.Id = nextFly++; f.Lured = rng.NextDouble() < 0.2;   // some insects are drawn to the glint of silk f.Kind = Light < 0.35 && rng.NextDouble() < 0.8 ? "moth" : "fly";
-                    f.X = R(m[0] + 20, m[2] - 20); f.Y = m[1] + 3;
-                    if (rng.Next(2) == 0) { f.X = rng.Next(2) == 0 ? m[0] + 3 : m[2] - 4; f.Y = R(m[1] + 20, m[3] - 80); }
-                    double cx = (m[0] + m[2]) / 2 - f.X, cy = (m[1] + m[3]) / 2 - f.Y, cl = Math.Max(1, Math.Sqrt(cx * cx + cy * cy));
-                    f.VX = cx / cl * 100; f.VY = cy / cl * 100;
-                    flies.Add(f);
-                }
+                if (freeCount < Rules.MaxFlies) SpawnFly(0.2);
             }
             for (int i = flies.Count - 1; i >= 0; i--)
             {

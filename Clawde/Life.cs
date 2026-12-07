@@ -14,13 +14,15 @@ namespace DeskSpider
 
     partial class Game
     {
-        public V2 CursorPos { get { return fakeLoomT > 0 ? fakeC : cursor; } }
-        public V2 CursorVel { get { return fakeLoomT > 0 ? fakeV : cursorVel; } }
+        public V2 CursorPos { get { return fakeLoomT > 0 ? fakeC : tickleT > 0 ? tickleC + tickleDir * (float)Math.Sin(Time * 9) * 5 : cursor; } }
+        public V2 CursorVel { get { return fakeLoomT > 0 ? fakeV : tickleT > 0 ? tickleDir * (float)Math.Cos(Time * 9) * 45 : cursorVel; } }
+        float tickleT; V2 tickleC, tickleDir;
         // debug: loom_<name>.flag swoops a phantom cursor at the spider
         float fakeLoomT, loomCheckT, carryT; V2 fakeC, fakeV, carryFrom, carryTo;
         void FakeLoom(float dt)
         {
             if (fakeLoomT > 0) { fakeLoomT -= dt; fakeC += fakeV * dt; }
+            if (tickleT > 0) tickleT -= dt;
             if (carryT > 0)
             {
                 carryT -= dt; Sp.GrabTarget = V2.Lerp(carryTo, carryFrom, Math.Max(0, carryT / 1.5f));
@@ -29,6 +31,13 @@ namespace DeskSpider
             loomCheckT -= dt; if (loomCheckT > 0 || !Debug) return; loomCheckT = 1;
             string bf = System.IO.Path.Combine(BaseDir, "build_" + Name + ".flag");
             if (System.IO.File.Exists(bf)) { try { System.IO.File.Delete(bf); } catch { } M.Log("debug: menu 'Build a web now'"); Br.ForceBuild = true; Br.Restart(); }
+            string tf = System.IO.Path.Combine(BaseDir, "tickle_" + Name + ".flag");
+            if (System.IO.File.Exists(tf) && Br.MyWeb != null)
+            {
+                try { System.IO.File.Delete(tf); } catch { }
+                var cand = new List<Spring>(); foreach (var s in Br.MyWeb.Springs) if (s.Active && s.Kind == 2) cand.Add(s);
+                if (cand.Count > 0) { var s = cand[M.Rng.Next(cand.Count)]; tickleC = V2.Lerp(s.A.P, s.B.P, 0.5f); tickleDir = (s.B.P - s.A.P).Norm(); tickleT = 4; M.Log("debug: phantom cursor rubbing the web"); }
+            }
             string kf = System.IO.Path.Combine(BaseDir, "carry_" + Name + ".flag");
             if (System.IO.File.Exists(kf) && carryT <= 0)
             {
@@ -215,6 +224,63 @@ namespace DeskSpider
 
         // A fast-approaching object (the mouse cursor) is a looming predator. Spiders feel the air it pushes and see the
         // shadow grow; repeated harmless passes habituate them.
+        // ---------------- curiosity: a slow cursor rubbing the silk feels like struggling prey
+        float buzz, buzzSt, investigateCd, falseAlarms; Spring buzzS;
+        static readonly HashSet<string> calmStates = new HashSet<string> { "hub", "pluck", "patrol", "groom", "day-retreat", "twitch", "turn" };
+        void Feel(float dt)
+        {
+            var w = MyWeb;
+            falseAlarms = Math.Max(0, falseAlarms - dt / 150f);   // fooled too often, it stops taking the bait for a while
+            if (w == null || !w.Complete || g.MouseBusy || Prio >= 2 || BuildingWeb != null || !calmStates.Contains(State)) { buzz = Math.Max(0, buzz - dt); return; }
+            V2 c = g.CursorPos; float speed = g.CursorVel.Len;
+            Spring hit = null; float hs = 0, best = 7;
+            if (speed > 8 && speed < 400)
+                foreach (var s in w.Springs)
+                {
+                    if (!s.Active || s.Broken || s.Kind == 3) continue;
+                    float t; float d = M.SegDist(c, s.A.P, s.B.P, out t);
+                    if (d < best) { best = d; hit = s; hs = t; }
+                }
+            if (hit != null) { buzz += dt; buzzS = hit; buzzSt = hs; }
+            else buzz = Math.Max(0, buzz - dt * 0.5f);
+            if (buzz < 0.35f + 0.5f * falseAlarms || g.Time < investigateCd) return;
+            buzz = 0; investigateCd = g.Time + 6 + 10 * falseAlarms;
+            if (falseAlarms > 2.5f) { sp.HasFocus = true; sp.Focus = V2.Lerp(buzzS.A.P, buzzS.B.P, buzzSt); M.Log("ignoring the buzz, it has been fooled before"); return; }
+            Cleanup(); stack.Clear(); waiting = false;
+            stack.Push(Wrap(Investigate(buzzS, buzzSt), 1, "curious"));
+        }
+
+        IEnumerator Investigate(Spring s, float st)
+        {
+            State = "investigate";
+            var w = MyWeb; if (w == null) yield break;
+            V2 p = V2.Lerp(s.A.P, s.B.P, st);
+            M.Log("felt something buzzing on the web, turning to it");
+            sp.HasFocus = true; sp.Focus = p;
+            yield return Wait(M.R(0.3f, 0.8f));
+            // a probe first: pluck the line and feel for an answer
+            float pt = 0; int sg = 1;
+            while (pt < 0.4f) { if (sp.Interrupted) { sp.Wiggle = false; sp.HasFocus = false; yield break; } sp.Wiggle = true; sg = -sg; g.FlexWeb(w, sp.U, sg * 0.5f); pt += g.Dt; yield return null; }
+            sp.Wiggle = false;
+            bool still = V2.Dist(g.CursorPos, p) < 30 && g.CursorVel.Len > 5;
+            if (!s.Active || (!still && M.Chance(0.5f))) { M.Log("it went quiet, settling back"); sp.HasFocus = false; yield break; }
+            Node n = V2.Dist(sp.Pos, s.A.P) < V2.Dist(sp.Pos, s.B.P) ? s.A : s.B;
+            yield return GoNode(n, 45);
+            if (!goOk || sp.Interrupted || !s.Active) { sp.HasFocus = false; yield break; }
+            var wp = new Waypoint(); wp.Sp = s; wp.H = 0;
+            float len = Math.Max(1, V2.Dist(s.A.P, s.B.P)), back = 12 * sp.S / len;
+            wp.St = n == s.A ? Math.Max(0, st - back) : Math.Min(1, st + back);
+            wp.P = V2.Lerp(s.A.P, s.B.P, wp.St);
+            yield return Straight(Two(Waypoint.OnNode(n), wp), 35);   // creeping, not rushing
+            if (sp.Interrupted) { sp.HasFocus = false; yield break; }
+            sp.HasFocus = true; sp.Focus = p;
+            yield return Wait(M.R(0.4f, 1.2f));
+            if (V2.Dist(g.CursorPos, sp.Pos) < 30 + 12 * sp.S) { sp.LungeT = 0.25f; falseAlarms += 1; M.Log("lunged at the buzz, nothing to bite"); yield return Wait(0.6f); }
+            else { falseAlarms += 0.5f; M.Log("nothing there"); }
+            sp.HasFocus = false;
+            yield return Wait(M.R(0.5f, 1.5f));
+        }
+
         bool Loom(float dt)
         {
             startle = Math.Min(1f, startle + dt / 90f);

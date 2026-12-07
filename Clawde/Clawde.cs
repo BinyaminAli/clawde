@@ -1065,7 +1065,8 @@ namespace DeskSpider
         {
             if (g.Ko) { if (stack.Count > 0) { Cleanup(); stack.Clear(); } waiting = true; sp.Interrupted = false; return; }
             if (sp.Interrupted) { sp.Interrupted = false; Cleanup(); stack.Clear(); waiting = true; }
-            Loom(dt);   // checked every frame: a fast swipe can come and go between two Mind ticks
+            if (!Loom(dt)) Feel(dt);
+            // Loom: checked every frame: a fast swipe can come and go between two Mind ticks
             if (!waiting || (sp.Mode == SMode.Walk && sp.RouteDone)) Mind(dt);
             if (waiting)
             {

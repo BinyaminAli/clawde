@@ -1436,6 +1436,8 @@ namespace DeskSpider
             }
             if (w.Advanced) foreach (var a in w.Aux) g.EatSilk(a);      // the last of the scaffolding
             w.Building = false; w.Complete = true; BuildingWeb = null; w.BuiltT = g.Time;
+            g.Journal.Count("webs"); g.Journal.Milestone("first_web", "First web");
+            if (w.Advanced) g.Journal.Milestone("first_orb", "First full orb web");
             foreach (var nd in w.Nodes) if (nd.Active || nd.Pinned) { nd.Home = nd.P; nd.HasHome = true; }
             if (Usable(w)) MyWeb = w;
             if (MyWeb == w) { yield return GoNode(w.Hub, 60); }
@@ -1675,6 +1677,7 @@ namespace DeskSpider
             Node n = V2.Dist(sp.Pos, f.Sp.A.P) < V2.Dist(sp.Pos, f.Sp.B.P) ? f.Sp.A : f.Sp.B;
             yield return GoNode(n, larder ? 60 : 100);
             if (!goOk || f.Sp == null) { f.Taken = false; yield break; }
+            if (f.Kind == "wasp" && !larder) { yield return CutLoose(f); yield break; }
             var wp2 = new Waypoint(); wp2.Sp = f.Sp; wp2.H = 0;
             float len = Math.Max(1, V2.Dist(f.Sp.A.P, f.Sp.B.P));
             float back = 7 * sp.S / len;
@@ -1691,7 +1694,7 @@ namespace DeskSpider
             if (!larder)
             {
                 sp.LungeT = 0.25f;                                   // venomous bite first, then the wrap
-                float wrapT = f.Kind == "moth" ? 3.6f : 2.2f;
+                float wrapT = f.Kind == "moth" ? 3.6f : f.Kind == "gnat" ? 1.1f : 2.2f;
                 g.Track("wrapping the " + f.Kind, () => State == "hunt" && !f.Wrapped ? t / wrapT : -1);
                 t = 0;
                 while (t < wrapT)
@@ -1701,7 +1704,7 @@ namespace DeskSpider
                     t += g.Dt; yield return null;
                 }
                 f.Wrapped = true; f.Wrap = 1; sp.Wiggle = false;
-                w.Catches++; w.LastCatchT = g.Time; w.Idle = 0;
+                w.Catches++; w.LastCatchT = g.Time; w.Idle = 0; w.Wear = Math.Min(1, w.Wear + 0.02f);
                 if (g.Energy > 96 && g.Online && f.NetId >= 0)
                 {
                     // not hungry: leave the bundle hanging in the web for later
@@ -1719,7 +1722,7 @@ namespace DeskSpider
                 yield return GoNode(w.Hub, 55);
                 if (sp.Interrupted) yield break;
             }
-            float eatT = f.Kind == "moth" ? 6.5f : 4f;
+            float eatT = f.Kind == "moth" ? 6.5f : f.Kind == "gnat" ? 2f : 4f;
             g.Track("eating the " + f.Kind, () => State == "hunt" && !f.Dead ? t / eatT : -1);
             t = 0;
             while (t < eatT)
@@ -1730,9 +1733,10 @@ namespace DeskSpider
             }
             f.Dead = true; sp.HasFocus = false;
             if (g.Online && f.NetId >= 0) g.Send(new Dictionary<string, object> { { "type", "eat_fly" }, { "fly", f.NetId } });
-            else if (!g.Online) g.Energy = Math.Min((float)Rules.MaxEnergy, g.Energy + (float)Rules.FlyEnergy);
+            else if (!g.Online) g.Energy = Math.Min((float)Rules.MaxEnergy, g.Energy + (float)Rules.FlyEnergy * Game.PreyMeal(f.Kind));
             g.DropHusk(f.P, f.Kind, false);
-            g.AddGrowth(f.Kind == "moth" ? 1.4f : 1f);                        // the sucked-dry remains are cut away and dropped
+            g.AddGrowth(Game.PreyMeal(f.Kind));
+            g.Journal.Ate(f.Kind);                        // the sucked-dry remains are cut away and dropped
             M.Log("fed on a " + (larder ? "stored " : "") + f.Kind + ", dropped the husk");
             // clean the chelicerae and front legs
             State = "groom";
@@ -1799,7 +1803,9 @@ namespace DeskSpider
         bool hoverSpider; Spring hoverSpring; bool cursorHand;
         float flyTimer = 5, monTimer, topTimer;
 
-        uint cMothBody = Canvas.Col(255, 110, 92, 70), cMothWing = Canvas.Col(230, 205, 190, 160);
+        uint cDust = Canvas.Col(170, 150, 140, 120);
+        uint AgedSpiral(float wear) { int k = (int)(wear * 60); return Canvas.Col(180 - k, 236 - k, 236 - k, 242 - k * 3 / 2); }
+        uint cMothBody = Canvas.Col(255, 110, 92, 70), cMothWing = Canvas.Col(230, 205, 190, 160), cWaspBody = Canvas.Col(255, 225, 180, 30);
         uint cSpider, cDim, cHalo, cSilk, cSpiral, cDrag, cSilkHalo, cFly, cWing, cHover;
 
         public void Start()
@@ -1931,6 +1937,10 @@ namespace DeskSpider
             menu.Items.Add("Build a web now", null, delegate { if (Br.BuildingWeb != null) M.Log("menu: already building"); else { Br.ForceBuild = true; Br.Restart(); } });
             menu.Items.Add("Invite a mate", null, delegate { InviteMate(); });
             menu.Items.Add("Clear all webs", null, delegate { ClearWebs(); });
+            menu.Items.Add("Journal...", null, delegate { Journal.Show(); });
+            menu.Items.Add("Start over (reset)...", null, delegate { ResetSim(); });
+            if (Debug && Plat.Profile == null)
+                menu.Items.Add("Dev: launch a from-scratch spider", null, delegate { LaunchFresh(); });
             string upd = Path.GetFullPath(Path.Combine(BaseDir, @"..\update.ps1"));
             if (File.Exists(upd))
                 menu.Items.Add("Check for updates", null, delegate
@@ -2059,7 +2069,7 @@ namespace DeskSpider
                     Sp.Rest == null ? "null" : (Sp.Rest.Nd != null ? "node" : Sp.Rest.Hwnd + ":" + Sp.Rest.Side), planted, Webs.Count, ActiveSprings.Count, Br.State, World.Segs.Count, World.Wins.Count, Br.Mood, Health, Stamina, Energy, Online));
             }
         }
-        float dbgT; public bool Debug = File.Exists(Path.Combine(Plat.DataDir, "debug.flag"));
+        float dbgT; public bool Debug = File.Exists(Path.Combine(Plat.DataDir, "debug.flag")) || File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "debug.flag"));
 
         public void RebuildActiveNow() { RebuildActive(); }
         void RebuildActive()
@@ -2219,6 +2229,9 @@ namespace DeskSpider
                 }
         }
 
+        public void CutStrand(Spring s) { Break(s); }
+        public static float PreyMeal(string kind) { return kind == "moth" ? 1.4f : kind == "gnat" ? 0.4f : kind == "wasp" ? 1.6f : 1f; }
+
         void Break(Spring s)
         {
             if (!s.Active) return;
@@ -2237,6 +2250,7 @@ namespace DeskSpider
             {
                 var w = Webs[wi];
                 w.Age += dt;
+                if (!w.Dragline && w.Complete) w.Wear = Math.Min(1, w.Wear + dt / (5 * 3600f) * (1 + 1.5f * Rain + 0.8f * Math.Min(1, Wind)));   // ~5 h to dry out
                 Spring worst = null; float ws = 0;
                 foreach (var s in w.Springs)
                 {
@@ -2747,7 +2761,7 @@ namespace DeskSpider
                         if (s.Kind == 3) continue;
                         float t, u;
                         if (!M.SegInt(prev, f.P, s.A.P, s.B.P, out t, out u)) continue;
-                        float stick = s.Kind == 2 ? 1f : s.Kind == 1 ? 0.55f : 0.25f;
+                        float stick = s.Kind == 2 ? s.W.Stick : s.Kind == 1 ? 0.55f : 0.25f;
                         if (!M.Chance(stick)) continue;
                         f.Sp = s; f.St = u; f.StuckT = 0; break;
                     }
@@ -2794,9 +2808,10 @@ namespace DeskSpider
             uint sh = HaloOn ? cSilkHalo : 0, hh = HaloOn ? cHalo : 0;
             foreach (var s in ActiveSprings)
             {
-                uint c = s.Kind == 2 ? cSpiral : s.Kind == 3 ? cDrag : cSilk;
+                uint c = s.Kind == 2 ? (s.W.Wear > 0.05f ? AgedSpiral(s.W.Wear) : cSpiral) : s.Kind == 3 ? cDrag : cSilk;
                 if (s == hoverSpring && !Cv.Halo) c = cHover;
                 Cv.Line(s.A.P, s.B.P, c, sh);
+                if (s.W.Wear > 0.2f && !Cv.Halo && s.Kind != 3 && ((uint)s.Id * 2654435761u) % 100 < (uint)(s.W.Wear * 30)) Cv.Dot(V2.Lerp(s.A.P, s.B.P, ((uint)s.Id * 37 % 80 + 10) / 100f), cDust, 0);   // specks of dust
                 if (s.Wet > 0.04f && !Cv.Halo && s.Kind != 3) DrawBeads(s);
             }
             if (CastA != null)
@@ -2841,6 +2856,26 @@ namespace DeskSpider
             V2 dir = f.Sp == null ? f.Vel.Norm() : new V2(0, 1);
             if (dir.Len2 < 0.5f) dir = new V2(1, 0);
             V2 pr = dir.Right();
+            if (f.Kind == "gnat")
+            {
+                Cv.Dot(f.P, cFly, hh);
+                float ga = f.Struggle < 0.06f ? 1.4f : 0.5f;
+                Cv.Line(f.P, f.P + (-dir).Rot(ga) * (2.2f * s), cWing, 0); Cv.Line(f.P, f.P + (-dir).Rot(-ga) * (2.2f * s), cWing, 0);
+                if (f.Wrap > 0) { int n = (int)(f.Wrap * 4); for (int i = 0; i < n; i++) { V2 d = V2.FromAngle(i * 1.3f + f.Wrap * 3); Cv.Line(f.P - d * (2.5f * s), f.P + d * (2.5f * s), cSilk, 0); } }
+                return;
+            }
+            if (f.Kind == "wasp")
+            {
+                // a wasp caught in silk: thrashing, sting curled forward
+                V2 j = f.Struggle < 0.06f ? pr * (0.8f * s * (float)Math.Sin(FrameNo * 0.9f)) : new V2(0, 0);
+                Cv.Ellipse(f.P + j - dir * (2.2f * s), dir, pr, 2.8f * s, 1.5f * s, 8, cWaspBody, hh);
+                Cv.Ellipse(f.P + j + dir * (1.4f * s), dir, pr, 1.3f * s, 1.1f * s, 6, cFly, hh);
+                Cv.Line(f.P + j - dir * (1.6f * s) + pr * (1.4f * s), f.P + j - dir * (1.6f * s) - pr * (1.4f * s), cFly, 0);
+                Cv.Line(f.P + j - dir * (3f * s) + pr * (1.1f * s), f.P + j - dir * (3f * s) - pr * (1.1f * s), cFly, 0);
+                float wa2 = f.Struggle < 0.06f ? 1.5f : 0.6f;
+                Cv.Line(f.P + j, f.P + j + (-dir).Rot(wa2) * (5f * s), cWing, 0); Cv.Line(f.P + j, f.P + j + (-dir).Rot(-wa2) * (5f * s), cWing, 0);
+                return;
+            }
             if (f.Kind == "moth")
             {
                 // a moth caught in silk: wings spread and fluttering
@@ -2884,6 +2919,7 @@ namespace DeskSpider
             for (int i = 0; i + 1 < args.Length; i++)
             {
                 if (args[i] == "--name") name = args[++i];
+                else if (args[i] == "--profile") Plat.Profile = args[++i];
                 else if (args[i] == "--parent") int.TryParse(args[++i], out Game.ArgParent);
                 else if (args[i] == "--kin") Game.ArgKin = args[++i];
                 else if (args[i] == "--at") { var q = args[++i].Split(','); int ax, ay; if (q.Length == 2 && int.TryParse(q[0], out ax) && int.TryParse(q[1], out ay)) { Game.ArgAt = new V2(ax, ay); Game.ArgHasAt = true; } }
@@ -2895,12 +2931,18 @@ namespace DeskSpider
                 }
             }
             Game.ArgChild = Array.IndexOf(args, "--child") >= 0;
+            bool reset = Array.IndexOf(args, "--reset") >= 0;
             var safe = new StringBuilder(); foreach (char c in name) safe.Append(char.IsLetterOrDigit(c) ? c : '_');
             M.LogName = "clawde_" + safe + ".log";
             bool created;
             using (var mtx = new Mutex(true, "Clawde_" + safe, out created))
             {
+                if (!created && reset)                      // the old spider is closing to make way for the new one
+                {
+                    try { created = mtx.WaitOne(15000); } catch (AbandonedMutexException) { created = true; }
+                }
                 if (!created) return;
+                if (reset) Game.WipeSaves(name);
 #if MAC
                 MacPlat.Init();
                 SpiderArena.Hub.StartInProcess(args);       // the arena hub runs on a thread inside the app on macOS

@@ -71,6 +71,7 @@ namespace DeskSpider
             string name = NewKidName();
             Kids.Add(name); kin = null; SaveSelf();
             M.Log("BROOD: one spiderling stays behind: " + name);
+            Journal.Note(name + " stayed behind with us"); Journal.Milestone("first_kid", name + " stayed to live nearby");
             LaunchKid(name, true, at);
         }
 
@@ -88,6 +89,7 @@ namespace DeskSpider
                 var kinList = new List<string>(Kids); kinList.Add(Name);
                 string args = "--name \"" + name + "\" --color " + r + "," + gg + "," + b + " --child --nosplash --parent " + Process.GetCurrentProcess().Id
                             + " --kin \"" + string.Join("|", kinList.ToArray()) + "\"";
+                if (Plat.Profile != null) args += " --profile \"" + Plat.Profile + "\"";
                 if (hasAt) args += " --at " + (int)at.X + "," + (int)at.Y;
                 var psi = new ProcessStartInfo(exe, args); psi.UseShellExecute = false; psi.WorkingDirectory = Path.GetDirectoryName(exe);
                 Process.Start(psi);

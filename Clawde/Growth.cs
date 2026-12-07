@@ -31,7 +31,7 @@ namespace DeskSpider
             selfLoaded = true;
             try
             {
-                if (!File.Exists(SelfPath)) { if (IsChild) { Stage = 1; Growth = 0; SaveSelf(); } return; }
+                if (!File.Exists(SelfPath)) { if (IsChild || Plat.Profile != null) { Stage = 1; Growth = 0; SaveSelf(); } return; }
                 var d = J.Parse(File.ReadAllText(SelfPath));
                 Stage = Math.Max(1, Math.Min(AdultStage, J.I(d, "stage", 4)));
                 Growth = (float)J.D(d, "growth", 0);
@@ -139,6 +139,8 @@ namespace DeskSpider
             sp.Wiggle = false;
             g.LeaveSkin(anchor);
             g.Stage++; g.Growth = 0; g.SoftT = 240; g.SaveSelf();
+            g.Journal.Count("moults"); g.Journal.Milestone("first_moult", "First moult");
+            if (g.Stage >= Game.AdultStage) g.Journal.Milestone("adult", "Grew up: adult at last");
             foreach (var l in sp.Legs) l.Lost = false;
             sp.LostLegs = 0;
             sp.SetScale(g.BodyScale);

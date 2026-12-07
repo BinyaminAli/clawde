@@ -490,7 +490,8 @@ namespace DeskSpider
                 return "restless after " + (int)(w.Age / 60) + " min here, off to explore somewhere new";
             }
             if (Tattered(w) > 0.5f) return "web is more patch than web, renewing it";
-            if (w.Age > 4 * 3600 && g.Hour >= 17.5f && g.Hour < 22) return "evening: replacing yesterday's web";
+            if ((w.Age > 4 * 3600 || w.Wear > 0.5f) && g.Hour >= 17.5f && g.Hour < 22) return "evening: replacing yesterday's web (silk " + (int)((1 - w.Wear) * 100) + "% fresh)";
+            if (w.Wear > 0.92f) return "the silk has lost its stick, building fresh";
             return null;
         }
 

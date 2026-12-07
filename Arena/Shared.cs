@@ -98,6 +98,7 @@ namespace SpiderShared
     public static class Plat
     {
         static string dir;
+        public static string Profile;                  // a named, separate save (e.g. a from-scratch dev spider) in profiles\<name>
         public static string DataDir
         {
             get
@@ -110,6 +111,11 @@ namespace SpiderShared
 #else
                 dir = AppDomain.CurrentDomain.BaseDirectory;
 #endif
+                if (!string.IsNullOrEmpty(Profile))
+                {
+                    dir = System.IO.Path.Combine(System.IO.Path.Combine(dir, "profiles"), Profile);
+                    try { System.IO.Directory.CreateDirectory(dir); } catch { }
+                }
                 return dir;
             }
         }

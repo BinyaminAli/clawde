@@ -12,13 +12,37 @@ namespace DeskSpider
     {
         float stalkCd = 30;
 
+        // A wasp in the web is more danger than dinner: she edges up, sizes it up from a leg's length away, and
+        // snips the thread it hangs from so it drops free, then goes back to mend the hole.
+        IEnumerator CutLoose(Fly f)
+        {
+            State = "cut-wasp";
+            g.Think("a wasp! cutting it loose", 3.5f);
+            float t = 0;
+            g.Track("cutting the wasp free", () => State == "cut-wasp" ? t / 2.2f : -1);
+            while (t < 2.2f)
+            {
+                if (f.Sp == null || sp.Interrupted) { f.Taken = false; sp.HasFocus = false; sp.Wiggle = false; yield break; }
+                sp.HasFocus = true; sp.Focus = f.P; sp.Wiggle = t > 0.8f;
+                t += g.Dt; yield return null;
+            }
+            sp.Wiggle = false; sp.HasFocus = false;
+            var s = f.Sp;
+            f.Ignored = true; f.Taken = false; f.Dead = true; f.Sp = null;
+            if (s != null && s.Kind == 2) g.CutStrand(s);              // only the sticky thread: never a spoke or the frame
+            g.Journal.Count("wasps_cut"); g.Journal.Milestone("first_wasp", "Cut a wasp out of the web");
+            M.Log("cut a wasp loose from the web");
+            if (g.Online && f.NetId >= 0) g.Send(new Dictionary<string, object> { { "type", "free_prey" }, { "fly", f.NetId } });
+            sp.LungeT = 0; yield return Wait(M.R(0.6f, 1.2f));      // backs off a step while it buzzes away
+        }
+
         public PFly LandedPrey(float range)
         {
             if (!g.Online || g.Time < stalkCd || g.Energy > 99 || g.Ko) return null;
             PFly best = null; float bd = range;
             foreach (var pf in g.SeenFlies.Values)
             {
-                if (pf.State != "landed" || g.Time - pf.T > 0.6f) continue;
+                if (pf.State != "landed" || g.Time - pf.T > 0.6f || pf.Kind == "wasp") continue;
                 float d = V2.Dist(pf.Pos, sp.Pos);
                 if (d < bd) { bd = d; best = pf; }
             }
@@ -106,7 +130,7 @@ namespace DeskSpider
                 t += g.Dt; yield return null;
             }
             f.Wrapped = true; f.Wrap = 1; sp.Wiggle = false;
-            t = 0; float eatT = Math.Max(2.4f, (float)Rules.EatTime + 0.8f - wrapT) + (kind == "moth" ? 1.5f : 0);
+            t = 0; float eatT = Math.Max(2.4f, (float)Rules.EatTime + 0.8f - wrapT) + (kind == "moth" ? 1.5f : kind == "gnat" ? -0.6f : 0);
             g.Track("eating the " + kind, () => State == "feed" ? t / eatT : -1);
             while (t < eatT)
             {
@@ -117,8 +141,10 @@ namespace DeskSpider
             g.Send(new Dictionary<string, object> { { "type", "eat_fly" }, { "fly", id } });
             f.Dead = true; sp.HasFocus = false;
             g.DropHusk(f.P, kind, false);
-            g.AddGrowth(kind == "moth" ? 1.4f : 1f);
+            g.AddGrowth(Game.PreyMeal(kind));
+            g.Journal.Ate(kind);
             M.Log("ate the " + kind + " and dropped the husk");
+            g.Journal.Count("stalks");
             State = "groom";
             sp.Wiggle = true; sp.HasFocus = true; sp.Focus = sp.Pos + sp.F * (6 * sp.S);
             yield return Wait(M.R(1.2f, 2.5f));

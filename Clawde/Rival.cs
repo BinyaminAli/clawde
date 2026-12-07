@@ -469,6 +469,7 @@ namespace DeskSpider
                         if (!idx.ContainsKey(nd)) { idx[nd] = nodes.Count; nodes.Add(J.V(nd.P.X, nd.P.Y)); h = h * 31 + (int)(nd.P.X / 3) * 7 + (int)(nd.P.Y / 3); }
                     springs.Add(new int[] { s.Id, idx[s.A], idx[s.B], s.Kind }); h = h * 31 + s.Id;
                 }
+                h = h * 31 + (int)(w.Wear * 20);
                 if (springs.Count == 0) continue;
                 if (w.NetId == null) w.NetId = "w" + (nextWebNet++);
                 alive.Add(w.NetId);
@@ -476,7 +477,7 @@ namespace DeskSpider
                 if (!force && pubHash.TryGetValue(w.NetId, out old) && old == h) continue;
                 pubHash[w.NetId] = h;
                 int hub = w.Hub != null && idx.ContainsKey(w.Hub) ? idx[w.Hub] : -1;
-                Net.Send(new Dictionary<string, object> { { "type", "web" }, { "web", w.NetId }, { "nodes", nodes }, { "springs", springs }, { "hub", hub } });
+                Net.Send(new Dictionary<string, object> { { "type", "web" }, { "web", w.NetId }, { "nodes", nodes }, { "springs", springs }, { "hub", hub }, { "wear", Math.Round(w.Wear, 2) } });
             }
             foreach (var id in published) if (!alive.Contains(id)) { Net.Send(new Dictionary<string, object> { { "type", "web_remove" }, { "web", id } }); pubHash.Remove(id); }
             published = alive;

@@ -21,6 +21,10 @@ namespace DeskSpider
     partial class Web
     {
         public bool Advanced;
+        // Silk ages: the glue on the capture spiral dries and picks up dust, so an old web catches less and looks
+        // greyer. Real orb weavers eat and rebuild theirs most evenings for exactly this reason.
+        public float Wear;
+        public float Stick { get { return 1 - 0.65f * Wear; } }
         public List<Spring> HubLoops = new List<Spring>(), Aux = new List<Spring>();
     }
 
@@ -308,6 +312,7 @@ namespace DeskSpider
                     done++;
                 }
             M.Log("REPAIR: done, the web is whole again");
+            g.Journal.Count("repairs");
             g.Think("good as new");
         }
 

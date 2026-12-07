@@ -171,6 +171,7 @@ namespace DeskSpider
                     if (mt > 22)
                     {
                         SacsLeft = 2; Gravid = 0; SaveSelf();
+                        Journal.Count("matings"); Journal.Milestone("first_mate", "Found a mate");
                         M.Log("MATE: mating done, she will carry eggs; the male hurries away");
                         MaleLeave();
                         if (M.Chance(0.15f)) Br.ChaseMale();

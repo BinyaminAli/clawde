@@ -22,7 +22,7 @@ namespace SpiderArena
     {
         public string Id; public int Owner; public double[][] Nodes = new double[0][];
         public Dictionary<int, int[]> Springs = new Dictionary<int, int[]>(); // sid -> [a, b, kind]
-        public int Hub = -1; public double Silk; public int Version;
+        public int Hub = -1; public double Silk; public int Version; public double Wear;
     }
 
     class Client
@@ -379,7 +379,7 @@ namespace SpiderArena
                 case "web":
                     {
                         string id = J.S(m, "web"); if (id == null) break;
-                        var w = new HWeb(); w.Id = id; w.Owner = c.Id; w.Hub = J.I(m, "hub", -1);
+                        var w = new HWeb(); w.Id = id; w.Owner = c.Id; w.Hub = J.I(m, "hub", -1); w.Wear = Math.Max(0, Math.Min(1, J.D(m, "wear", 0)));
                         var na = J.A(J.Get(m, "nodes")) ?? new object[0];
                         w.Nodes = new double[na.Length][];
                         for (int i = 0; i < na.Length; i++) { double x, y; J.Vec(na[i], out x, out y); w.Nodes[i] = new double[] { x, y }; }
@@ -419,6 +419,13 @@ namespace SpiderArena
                             if (f.Web == null && f.Wrapped) f.Gone = true;
                             else f.State = f.Web != null ? (f.Wrapped ? "wrapped" : "stuck") : "free";
                         }
+                        break;
+                    }
+                case "free_prey":
+                    {
+                        // the web's owner cuts unwanted prey (a wasp) out of its own web
+                        var f = FlyById(J.I(m, "fly", -1));
+                        if (f != null && f.WebOwner == c.Id && !f.Wrapped && f.Claimant < 0) { FreeFly(f); f.NoCatchT = 8; Log(c.Name + " cut a " + f.Kind + " loose"); }
                         break;
                     }
                 case "wrap_fly":
@@ -465,7 +472,8 @@ namespace SpiderArena
                         int n = Math.Max(1, Math.Min(50, J.I(m, "count", 10))), free = 0;
                         foreach (var f in flies) if (f.State == "free") free++;
                         n = Math.Min(n, 60 - free);                              // a cap so a forgotten stream can't flood the desktop
-                        if (mons.Count > 0) for (int i = 0; i < n; i++) SpawnFly(0.5);
+                        string want = J.S(m, "kind");                            // optional: "gnat", "moth", "wasp", "fly"
+                        if (mons.Count > 0) for (int i = 0; i < n; i++) { SpawnFly(0.5); if (want != null) flies[flies.Count - 1].Kind = want; }
                         if (n > 1) Log("released " + n + " flies");
                     }
                     break;
@@ -587,7 +595,7 @@ namespace SpiderArena
             var f = FlyById(J.I(m, "fly", -1));
             if (f == null || f.Claimant != c.Id || T - f.ClaimT < Rules.EatTime * 0.9) { Reject(c, "eat_fly", "not yours yet"); return; }
             flies.Remove(f);
-            double gain = Rules.FlyEnergy * (f.Kind == "moth" ? 1.4 : 1);
+            double gain = Rules.FlyEnergy * PreyMeal(f.Kind);
             c.Energy = Math.Min(Rules.MaxEnergy, c.Energy + gain);
             var msg = new Dictionary<string, object> { { "type", "fly_eaten" }, { "fly", f.Id }, { "by", c.Id }, { "energy", gain } };
             foreach (var o in clients) if (o == c || (o.Hello && f.WebOwner == o.Id) || (o.Hello && Sense(o, c) != null)) Send(o, msg);
@@ -668,12 +676,21 @@ namespace SpiderArena
             return t >= 0 && t <= 1 && u >= 0 && u <= 1;
         }
 
+        // what blunders past: flies and gnats by day (now and then a wasp), mostly moths after dark
+        static string PickKind()
+        {
+            double r = rng.NextDouble();
+            if (Light < 0.35) return r < 0.75 ? "moth" : r < 0.9 ? "gnat" : "fly";
+            return r < 0.66 ? "fly" : r < 0.86 ? "gnat" : r < 0.95 ? "moth" : "wasp";
+        }
+        public static double PreyMeal(string kind) { return kind == "moth" ? 1.4 : kind == "gnat" ? 0.4 : kind == "wasp" ? 1.6 : 1; }
+
         static void SpawnFly(double lured)
         {
             var m = mons[rng.Next(mons.Count)];
             var f = new HFly(); f.Id = nextFly++;
             f.Lured = rng.NextDouble() < lured;                                   // some insects are drawn to the glint of silk
-            f.Kind = Light < 0.35 && rng.NextDouble() < 0.8 ? "moth" : (rng.NextDouble() < 0.12 ? "moth" : "fly");
+            f.Kind = PickKind();
             f.X = R(m[0] + 20, m[2] - 20); f.Y = m[1] + 3;
             if (rng.Next(2) == 0) { f.X = rng.Next(2) == 0 ? m[0] + 3 : m[2] - 4; f.Y = R(m[1] + 20, m[3] - 80); }
             double cx = (m[0] + m[2]) / 2 - f.X, cy = (m[1] + m[3]) / 2 - f.Y, cl = Math.Max(1, Math.Sqrt(cx * cx + cy * cy));
@@ -721,7 +738,7 @@ namespace SpiderArena
                         if (hubs.Count > 0 && f.Lured && rng.NextDouble() < 0.35) { var h = hubs[rng.Next(hubs.Count)]; f.GX = h[0] + R(-90, 90); f.GY = h[1] + R(-90, 90); }
                         else { var m = mons[rng.Next(mons.Count)]; f.GX = R(m[0] + 30, m[2] - 30); f.GY = R(m[1] + 30, m[3] - 80); }
                         f.Landing = false; f.LandCd -= 1;
-                        if (f.Age < 60 && f.LandCd <= 0 && rain < 0.3 && rng.NextDouble() < (f.Kind == "moth" ? 0.12 : 0.3)) PickPerch(f);
+                        if (f.Age < 60 && f.LandCd <= 0 && rain < 0.3 && f.Kind != "wasp" && rng.NextDouble() < (f.Kind == "moth" ? 0.12 : f.Kind == "gnat" ? 0.1 : 0.3)) PickPerch(f);
                         if (f.Age > 70) { f.GX = f.X; f.GY = -5000; f.Landing = false; }
                     }
                     if (f.Landing && Dist(f.X, f.Y, f.GX, f.GY) < 16 && PerchOk(f.GX, f.GY))
@@ -736,6 +753,8 @@ namespace SpiderArena
                     double k = Math.Min(1, dt * 2.5);
                     bool moth = f.Kind == "moth";
                     double cruise = moth ? 85 : 120, jit = moth ? 1500 : 900, vmax = moth ? 150 : 190;   // moths flutter: slow, erratic
+                    if (f.Kind == "gnat") { cruise = 70; jit = 2200; vmax = 130; }       // gnats: tiny, dancing, going nowhere fast
+                    else if (f.Kind == "wasp") { cruise = 150; jit = 500; vmax = 230; }  // wasps: purposeful and quick
                     if (f.Landing && dl < 70) { cruise *= Math.Max(0.3, dl / 70); jit *= 0.25; }   // slows and steadies to touch down
                     f.VX += (dx / dl * cruise - f.VX) * k + R(-1, 1) * jit * dt;
                     f.VY += (dy / dl * cruise - f.VY) * k + R(-1, 1) * jit * dt;
@@ -768,7 +787,7 @@ namespace SpiderArena
                                 int kind = kv.Value[2]; if (kind == 3) continue;
                                 var a = w.Nodes[kv.Value[0]]; var b = w.Nodes[kv.Value[1]]; double u;
                                 if (!SegInt(px, py, f.X, f.Y, a[0], a[1], b[0], b[1], out u)) continue;
-                                double stick = kind == 2 ? 1 : kind == 1 ? 0.55 : 0.25;
+                                double stick = kind == 2 ? 1 - 0.65 * w.Wear : kind == 1 ? 0.55 : 0.25;   // old, dusty silk holds less
                                 if (rng.NextDouble() > stick) continue;
                                 f.State = "stuck"; f.WebOwner = c.Id; f.Web = w.Id; f.Spring = kv.Key; f.St = u; f.StuckT = 0;
                                 var msg = new Dictionary<string, object> { { "type", "fly_caught" }, { "fly", f.Id }, { "owner", c.Id }, { "web", w.Id }, { "spring", kv.Key }, { "st", Math.Round(u, 3) }, { "pos", J.V(f.X, f.Y) } };
@@ -814,7 +833,7 @@ namespace SpiderArena
                         f.X = a[0] + (b[0] - a[0]) * f.St; f.Y = a[1] + (b[1] - a[1]) * f.St;
                     }
                     else if (f.Web != null) { FreeFly(f); continue; }
-                    if (f.State == "stuck") { f.StuckT += dt; if (f.StuckT > Rules.FlyEscapeTime) FreeFly(f); }
+                    if (f.State == "stuck") { f.StuckT += dt; if (f.StuckT > Rules.FlyEscapeTime * (f.Kind == "wasp" ? 0.5 : f.Kind == "moth" ? 0.85 : f.Kind == "gnat" ? 1.5 : 1)) FreeFly(f); }
                     if (f.State == "claimed")
                     {
                         var cl = ById(f.Claimant);
@@ -863,7 +882,7 @@ namespace SpiderArena
 
         // ------------------------------------------------------------ neutral rendering of free-flying prey
         static FlyLayer layer; static Canvas cv; static double lmL, lmT, lmR, lmB;
-        static uint cMoth = Canvas.Col(255, 110, 92, 70), cMothWing = Canvas.Col(230, 205, 190, 160), cFly = Canvas.Col(255, 24, 24, 24), cWing = Canvas.Col(150, 200, 212, 232), cHalo = Canvas.Col(115, 255, 255, 255);
+        static uint cMoth = Canvas.Col(255, 110, 92, 70), cMothWing = Canvas.Col(230, 205, 190, 160), cFly = Canvas.Col(255, 24, 24, 24), cWasp = Canvas.Col(255, 225, 180, 30), cGnat = Canvas.Col(255, 60, 60, 52), cWing = Canvas.Col(150, 200, 212, 232), cHalo = Canvas.Col(115, 255, 255, 255);
         static void SetupLayer()
         {
             layer = new FlyLayer(); cv = new Canvas();
@@ -919,6 +938,28 @@ namespace SpiderArena
                         continue;
                     }
                     V2 pr = dir.Right();
+                    if (f.Kind == "gnat")
+                    {
+                        cv.Dot(p, cGnat, cHalo);
+                        if (!cv.Halo) { float wa = (Tick & 1) == 0 ? 0.8f : 1.6f; cv.Line(p, p + (-dir).Rot(wa) * (2.2f * s), cWing, 0); cv.Line(p, p + (-dir).Rot(-wa) * (2.2f * s), cWing, 0); }
+                        continue;
+                    }
+                    if (f.Kind == "wasp")
+                    {
+                        // yellow and black, narrow-waisted, legs dangling
+                        cv.Ellipse(p - dir * (2.2f * s), dir, pr, 2.8f * s, 1.5f * s, 8, cWasp, cHalo);
+                        cv.Ellipse(p + dir * (1.4f * s), dir, pr, 1.3f * s, 1.1f * s, 6, cFly, cHalo);
+                        cv.Dot(p + dir * (3f * s), cWasp, cHalo);
+                        if (!cv.Halo)
+                        {
+                            cv.Line(p - dir * (1.6f * s) + pr * (1.4f * s), p - dir * (1.6f * s) - pr * (1.4f * s), cFly, 0);
+                            cv.Line(p - dir * (3f * s) + pr * (1.1f * s), p - dir * (3f * s) - pr * (1.1f * s), cFly, 0);
+                            float wa = (Tick & 1) == 0 ? 0.6f : 1.3f;
+                            cv.Line(p + dir * (1f * s), p + dir * (1f * s) + (-dir).Rot(wa) * (5f * s), cWing, 0);
+                            cv.Line(p + dir * (1f * s), p + dir * (1f * s) + (-dir).Rot(-wa) * (5f * s), cWing, 0);
+                        }
+                        continue;
+                    }
                     if (f.Kind == "moth")
                     {
                         // soft, broad-winged moth: wings open and close slowly

@@ -68,6 +68,7 @@ namespace DeskSpider
                     if (s.Build >= 1 && s.T > s.HatchT)
                     {
                         s.Hatched = true; int n = M.Rng.Next(26, 42);
+                        Journal.Count("hatches"); Journal.Note(n + " spiderlings hatched"); Journal.Milestone("first_hatch", "First babies hatched");
                         for (int i = 0; i < n; i++)
                         {
                             var b = new Spiderling(); float a = M.R(0, 6.283f), r = M.R(2, 11);
@@ -185,6 +186,7 @@ namespace DeskSpider
             }
             sac.Build = 1; sp.Wiggle = false;
             g.Gravid = 0; g.SacsLeft--; g.SaveSelf();
+            g.Journal.Count("sacs"); g.Journal.Milestone("first_sac", "First egg sac");
             M.Log("BROOD: egg sac finished, guarding it" + (g.SacsLeft > 0 ? " (eggs for " + g.SacsLeft + " more)" : ""));
             // guarding: not a statue. She stands over the sac, adds silk, turns to check around her, and goes
             // back to her web early if she is hungry or feels prey hit it.

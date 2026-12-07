@@ -18,3 +18,5 @@ clawde_memory_*.json
 clawde_self_*.json
 bin/
 obj/
+clawde_journal_*.json
+profiles/

@@ -113,6 +113,7 @@ namespace DeskSpider
                 else rows.Add(new Row { Text = "ADULT", Bar = -1 });
                 if (SacsLeft > 0) rows.Add(new Row { Text = "EGGS", Bar = Math.Min(1, Gravid), Col = cBarEggs });
                 foreach (var sac in Sacs) if (!sac.Hatched && sac.Build >= 1) { rows.Add(new Row { Text = "HATCH", Bar = Math.Min(1, sac.T / Math.Max(1, sac.HatchT)), Col = cBarEggs }); break; }
+                if (Br.MyWeb != null && Br.MyWeb.Complete) rows.Add(new Row { Text = "WEB", Bar = 1 - Br.MyWeb.Wear, Col = Br.MyWeb.Wear > 0.6f ? cBarLow : cBarWeb });
                 rows.Add(new Row { Text = "TRUST", Bar = Trust, Col = cBarTrust });
             }
             else
@@ -131,7 +132,7 @@ namespace DeskSpider
         }
 
         static readonly uint cBarFood = Canvas.Col(255, 120, 190, 90), cBarLow = Canvas.Col(255, 220, 80, 60), cBarGrow = Canvas.Col(255, 110, 170, 230),
-                             cBarEggs = Canvas.Col(255, 235, 200, 120), cBarTrust = Canvas.Col(255, 217, 119, 87), cBarAct = Canvas.Col(255, 217, 119, 87);
+                             cBarEggs = Canvas.Col(255, 235, 200, 120), cBarTrust = Canvas.Col(255, 217, 119, 87), cBarWeb = Canvas.Col(255, 200, 215, 230), cBarAct = Canvas.Col(255, 217, 119, 87);
 
         string Doing()
         {

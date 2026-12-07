@@ -62,6 +62,7 @@ namespace DeskSpider
         public void Betrayed(float amt, string why)
         {
             float old = Trust; Trust = Math.Max(0, Trust - amt);
+            if (old - Trust > 0.01f) Journal.Count("scares");
             if (old - Trust > 0.01f) M.Log("trust " + (int)(old * 100) + "% -> " + (int)(Trust * 100) + "% (" + why + ")");
         }
 
@@ -163,6 +164,7 @@ namespace DeskSpider
         {
             State = "greet";
             greetCd = g.Time + M.R(60, 150);
+            g.Journal.Count("greets"); g.Journal.Milestone("first_greet", "Came over to say hello to you");
             V2 c = g.CursorPos;
             M.Log((welcome ? "you're back; " : "") + "it trusts you (" + (int)(g.Trust * 100) + "%) and comes over to inspect the pointer");
             sp.HasFocus = true; sp.Focus = c;

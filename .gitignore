@@ -20,3 +20,4 @@ bin/
 obj/
 clawde_journal_*.json
 profiles/
+clawde_cmd_*.txt

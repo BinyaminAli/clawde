@@ -1215,7 +1215,7 @@ namespace DeskSpider
                     string why = RenewReason(MyWeb);
                     if (why != null) { M.Log("WEB " + why); yield return TakeDown(MyWeb); continue; }
                     yield return HubLife();
-                    if (MyWeb != null) { yield return Outing(); if (MyWeb != null && !sp.Interrupted && M.Chance(0.4f)) yield return Outing(); }
+                    if (MyWeb != null) { yield return Outing(); if (MyWeb != null && !sp.Interrupted && M.Chance(0.15f + 0.5f * g.Restless)) yield return Outing(); }
                     continue;
                 }
                 if (MyWeb != null && MyWeb.Complete && Displaced(MyWeb) < 0.5f)
@@ -1450,7 +1450,7 @@ namespace DeskSpider
             yield return GoNode(w.Hub, 60);
             if (!goOk) { if (!Usable(w)) MyWeb = null; yield break; }
             if (M.Chance(0.3f)) g.Think(g.Energy < 50 ? "so hungry..." : "waiting for flies");
-            float t = 0, leave = M.R(8, 22);
+            float t = 0, leave = M.R(8, 22) * (1.5f - g.Restless);
             while (true)
             {
                 if (!Usable(w)) { MyWeb = null; sp.HasUp = false; yield break; }
@@ -1938,6 +1938,8 @@ namespace DeskSpider
             menu.Items.Add("Invite a mate", null, delegate { InviteMate(); });
             menu.Items.Add("Clear all webs", null, delegate { ClearWebs(); });
             menu.Items.Add("Journal...", null, delegate { Journal.Show(); });
+            menu.Items.Add("Family...", null, delegate { ShowFamily(); });
+            menu.Items.Add("Save a photo of the web", null, delegate { SaveWebPhoto(); });
             menu.Items.Add("Start over (reset)...", null, delegate { ResetSim(); });
             if (Debug && Plat.Profile == null)
                 menu.Items.Add("Dev: launch a from-scratch spider", null, delegate { LaunchFresh(); });
@@ -1979,7 +1981,7 @@ namespace DeskSpider
         // a short note from the tray icon, for things the user asked for that can't happen right now
         public void Notify(string msg)
         {
-            M.Log("notify: " + msg);
+            M.Log("notify: " + msg); balloonAction = null;
             try { if (tray != null) tray.ShowBalloonTip(5000, Name, msg, ToolTipIcon.None); } catch { }
         }
 
@@ -2054,6 +2056,16 @@ namespace DeskSpider
             Sp.UpdateShed(dt); UpdateHusks(dt); UpdateGrowth(dt); UpdateBrood(dt); UpdateMale(dt);
             Br.Update(dt);
             NetUpdate(dt);
+#if !MAC
+            if (Debug && FrameNo % 30 == 15 && !IsChild)
+            {
+                // debug: rename.flag holds "old|new"; photo.flag and family.flag open those features
+                string rf = Path.Combine(Plat.DataDir, "rename.flag"), pf = Path.Combine(Plat.DataDir, "photo.flag"), ff = Path.Combine(Plat.DataDir, "family.flag");
+                if (File.Exists(rf)) { string[] q = null; try { q = File.ReadAllText(rf).Trim().Split('|'); File.Delete(rf); } catch { } if (q != null && q.Length == 2) Rename(q[0], q[1]); }
+                if (File.Exists(pf)) { try { File.Delete(pf); } catch { } SaveWebPhoto(); }
+                if (File.Exists(ff)) { try { File.Delete(ff); } catch { } ShowFamily(); }
+            }
+#endif
             if (Debug && FrameNo % 30 == 0 && File.Exists(Path.Combine(Plat.DataDir, "break.flag")))
             {
                 File.Delete(Path.Combine(Plat.DataDir, "break.flag"));

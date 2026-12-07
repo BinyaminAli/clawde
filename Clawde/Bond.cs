@@ -104,6 +104,7 @@ namespace DeskSpider
         bool BondMind()
         {
             typeHabit = Math.Max(0, typeHabit - 0.25f / 600f);
+            g.KinNotice();
             if (g.CursorVel.Len < 8) stillT += 0.25f; else stillT = 0;
             // watchdog: whatever the reason, a spider that hasn't shifted in a couple of minutes goes and does something
             if (V2.Dist(sp.Pos, stuckP) > 25 || Moulting || State == "harden" || State == "spin-sac" || State == "feed" || g.Male != null) { stuckP = sp.Pos; stuckT = g.Time; }
@@ -135,7 +136,7 @@ namespace DeskSpider
             {
                 g.ReturnedT = -99;
                 Cleanup(); stack.Clear(); waiting = false;
-                if (g.Trust > 0.55f) { stack.Push(Wrap(Greet(true), 1, "greet")); }
+                if (g.Trust > 0.7f - 0.3f * g.Bold) { stack.Push(Wrap(Greet(true), 1, "greet")); }
                 else { M.Log("you're back: it goes still and watches"); stack.Push(Wrap(Still(M.R(2f, 5f)), 1, "wary")); }
                 return true;
             }
@@ -146,7 +147,7 @@ namespace DeskSpider
                 M.Log("the desk has gone quiet; it ventures further");
             }
             // a trusted pointer resting nearby: worth a closer look
-            if (g.Trust > 0.5f && stillT > 2 && g.Time > greetCd && !g.MouseBusy)
+            if (g.Trust > 0.65f - 0.3f * g.Bold && stillT > 2 && g.Time > greetCd && !g.MouseBusy)
             {
                 float d = V2.Dist(g.CursorPos, sp.Pos);
                 if (d > 40 && d < 300 && M.Chance(0.25f + 0.5f * (g.Trust - 0.5f)))

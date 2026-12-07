@@ -117,7 +117,7 @@ namespace DeskSpider
             new[] { "webs", "web built", "webs built" }, new[] { "repairs", "repair", "repairs" }, new[] { "wasps_cut", "wasp cut loose", "wasps cut loose" },
             new[] { "moults", "moult", "moults" }, new[] { "sacs", "egg sac laid", "egg sacs laid" }, new[] { "hatches", "sac hatched", "sacs hatched" },
             new[] { "matings", "mating", "matings" }, new[] { "greets", "hello to you", "hellos to you" }, new[] { "scares", "scare", "scares" },
-            new[] { "stalks", "fly stalked off the desktop", "flies stalked off the desktop" },
+            new[] { "stalks", "fly stalked off the desktop", "flies stalked off the desktop" }, new[] { "visits", "family visit", "family visits" },
         };
 
         static string Summary(Dictionary<string, int> d)
@@ -165,7 +165,7 @@ namespace DeskSpider
             win.Padding = new Padding(10);
             var t = new Timer { Interval = 5000 }; t.Tick += delegate { if (!win.IsDisposed) { int sel = box.SelectionStart; box.Text = Text(); box.SelectionStart = sel; } }; t.Start();
             win.FormClosed += delegate { t.Stop(); t.Dispose(); };
-            win.Show(); box.SelectionLength = 0;
+            win.TopMost = true; win.Show(); win.Activate(); win.TopMost = false; box.SelectionLength = 0;
         }
 #endif
     }

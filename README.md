@@ -35,7 +35,7 @@ Right-click the spider and choose **Check for updates**, or run `%LOCALAPPDATA%\
 
 ## Using it
 
-- **Right-click the spider** for the menu: release a fly, change the weather, skip the clock ahead, web style, the **journal**, spider size, simulation speed, start over, quit.
+- **Right-click the spider** for the menu: release a fly, change the weather, skip the clock ahead, web style, the **journal**, the **family**, a **photo of the web**, spider size, simulation speed, start over, quit.
 - **Hover over the spider** for its card: what it's doing, food, growth, eggs, how fresh its web is, and how much it trusts you.
 - **Drag the spider** to pick it up. **Drag through silk** to break strands.
 - **Move the mouse fast at it** and it reacts like it would to a predator: it shakes its web, drops on a safety line, freezes or runs. It gets used to it if you keep doing it.
@@ -53,6 +53,9 @@ Right-click the spider and choose **Check for updates**, or run `%LOCALAPPDATA%\
   - when full, it stores wrapped prey for later;
   - prey varies: flies, quick gnats (a snack), moths (a big meal, mostly at night) and the odd wasp, which it cuts loose rather than tackle;
   - stalks flies that land on window edges and the taskbar.
+- **Personality:** each spider is born bold or shy, restless or a homebody, tidy or scruffy, sociable or a loner. It changes how close you can get, how often it goes out, how soon it mends or rebuilds, and how often it visits family. Children inherit their mother's temperament, give or take.
+- **Family:** one spiderling from each egg sac stays and grows up nearby. When one stays you get a notification: click it to name the spiderling, or rename it later from **Family...**, which also lists each relative's stage, personality, meals and webs. Relatives visit each other's webs and say hello.
+- **Photos:** **Save a photo of the web** writes a large PNG of the current web, with the spider on it, to `Pictures\Clawde`.
 - **Journal:** a diary of each day (meals, webs, repairs, moults, eggs) and the milestones of its life.
 - **Ecology:**
   - day/night from your clock: rests in a retreat by day, moths at night;

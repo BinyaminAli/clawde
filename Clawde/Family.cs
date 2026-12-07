@@ -31,11 +31,38 @@ namespace DeskSpider
         }
         public bool IsKin(int id) { Rival r; return Rivals.TryGetValue(id, out r) && Kin.Contains(r.Name); }
 
-        void FamilySave(Dictionary<string, object> d) { if (Kids.Count > 0) { var l = new List<object>(); foreach (var k in Kids) l.Add(k); d["kids"] = l; } }
+        // each child's colour is fixed when it is born, so renaming it doesn't change how it looks
+        public Dictionary<string, int[]> KidRgb = new Dictionary<string, int[]>();
+
+        void FamilySave(Dictionary<string, object> d)
+        {
+            if (Kids.Count > 0) { var l = new List<object>(); foreach (var k in Kids) l.Add(k); d["kids"] = l; }
+            if (KidRgb.Count > 0) { var c = new Dictionary<string, object>(); foreach (var kv in KidRgb) c[kv.Key] = kv.Value; d["kid_rgb"] = c; }
+        }
         void FamilyLoad(Dictionary<string, object> d)
         {
-            Kids.Clear();
+            Kids.Clear(); KidRgb.Clear();
             foreach (var o in J.A(J.Get(d, "kids")) ?? new object[0]) { var s = o as string; if (!string.IsNullOrEmpty(s) && !Kids.Contains(s)) Kids.Add(s); }
+            var c = J.Get(d, "kid_rgb") as Dictionary<string, object>;
+            if (c != null) foreach (var kv in c) { var a = J.A(kv.Value); if (a != null && a.Length == 3) KidRgb[kv.Key] = new int[] { (int)J.Num(a[0], 0), (int)J.Num(a[1], 0), (int)J.Num(a[2], 0) }; }
+        }
+
+        int[] KidColor(string name)
+        {
+            int[] c;
+            if (KidRgb.TryGetValue(name, out c)) return c;
+            // a shade lighter or darker than its mother
+            int h = 0; foreach (char ch in name) h = h * 31 + ch; int d = (int)((uint)h % 57) - 28;
+            c = new int[] { Math.Max(0, Math.Min(255, Rgb[0] + d)), Math.Max(0, Math.Min(255, Rgb[1] + d / 2)), Math.Max(0, Math.Min(255, Rgb[2] + d / 3)) };
+            KidRgb[name] = c; return c;
+        }
+
+        public static string Safe(string n) { var sb = new System.Text.StringBuilder(); foreach (char c in n) sb.Append(char.IsLetterOrDigit(c) ? c : '_'); return sb.ToString(); }
+        static string CmdPath(string name) { return Path.Combine(BaseDir, "clawde_cmd_" + Safe(name) + ".txt"); }
+        static bool Running(string name)
+        {
+            try { System.Threading.Mutex m; if (System.Threading.Mutex.TryOpenExisting("Clawde_" + Safe(name), out m)) { m.Close(); return true; } } catch { }
+            return false;
         }
 
         bool familyStarted;
@@ -50,11 +77,13 @@ namespace DeskSpider
                     bool alive = false;
                     try { alive = ArgParent > 0 && !Process.GetProcessById(ArgParent).HasExited; } catch { }
                     if (!alive) { M.Log("mother is gone; closing"); SaveSelf(); Environment.Exit(0); }
+                    if (File.Exists(CmdPath(Name))) { try { File.Delete(CmdPath(Name)); } catch { } M.Log("mother asked me to close (renaming)"); SaveSelf(); Environment.Exit(0); }
                 }
                 return;
             }
             // the mother brings her grown-up children along when she starts
             if (!familyStarted && selfLoaded && Online) { familyStarted = true; foreach (var k in Kids) LaunchKid(k, false, new V2(0, 0)); }
+            UpdateRename(dt);
         }
 
         string NewKidName()
@@ -69,7 +98,17 @@ namespace DeskSpider
         {
             if (!WantsKid) return;
             string name = NewKidName();
-            Kids.Add(name); kin = null; SaveSelf();
+            Kids.Add(name); kin = null; KidColor(name); SaveSelf();
+            try
+            {
+                var first = new Dictionary<string, object> { { "stage", 1 }, { "growth", 0 }, { "trust", Math.Round(Trust * 0.5, 2) }, { "traits", ChildTraits() } };
+                File.WriteAllText(Path.Combine(BaseDir, "clawde_self_" + name + ".json"), J.Str(first));
+            }
+            catch { }
+#if !MAC
+            string nm = name;
+            NotifyAction("A spiderling stayed behind! Click here to give it a name.", delegate { AskName(nm); });
+#endif
             M.Log("BROOD: one spiderling stays behind: " + name);
             Journal.Note(name + " stayed behind with us"); Journal.Milestone("first_kid", name + " stayed to live nearby");
             LaunchKid(name, true, at);
@@ -83,9 +122,7 @@ namespace DeskSpider
             try
             {
                 string exe = Process.GetCurrentProcess().MainModule.FileName;
-                // a shade lighter or darker than its mother
-                int h = 0; foreach (char ch in name) h = h * 31 + ch; int d = (int)((uint)h % 57) - 28;   // fixed per name
-                int r = Math.Max(0, Math.Min(255, Rgb[0] + d)), gg = Math.Max(0, Math.Min(255, Rgb[1] + d / 2)), b = Math.Max(0, Math.Min(255, Rgb[2] + d / 3));
+                var kc = KidColor(name); int r = kc[0], gg = kc[1], b = kc[2];
                 var kinList = new List<string>(Kids); kinList.Add(Name);
                 string args = "--name \"" + name + "\" --color " + r + "," + gg + "," + b + " --child --nosplash --parent " + Process.GetCurrentProcess().Id
                             + " --kin \"" + string.Join("|", kinList.ToArray()) + "\"";

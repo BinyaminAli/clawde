@@ -333,8 +333,8 @@ namespace DeskSpider
             if (d < 35 && v.Len > (curious ? 1200 : 600) * (1 + g.Trust) && g.Time > flinchCd) { flinchCd = g.Time + 2f; sp.Flinch = 0.25f; }
             if (Prio >= 4 || g.Time < startleCd) return false;
             if (curious && v.Len < 1400) return false;
-            if (d > (40 + 90 * startle) * (1 - 0.5f * g.Trust)) return false;   // a trusted pointer has to come much closer                     // only a real lunge at it counts, not ordinary mouse traffic
-            if (closing < (550 + (1 - startle) * 600) * (1 + g.Trust)) return false;
+            if (d > (40 + 90 * startle) * (1 - 0.5f * g.Trust) * (1.4f - 0.8f * g.Bold)) return false;   // a trusted pointer has to come much closer                     // only a real lunge at it counts, not ordinary mouse traffic
+            if (closing < (550 + (1 - startle) * 600) * (1 + g.Trust) * (0.7f + 0.6f * g.Bold)) return false;
             startleCd = g.Time + 4f;
             g.Betrayed(0.08f, "lunged at");
             if (BuildingWeb != null)
@@ -484,13 +484,13 @@ namespace DeskSpider
             float patience = (360 + 90 * Math.Min(6, w.Catches)) * (0.5f + 0.5f * g.Energy / 100f);   // productive sites earn patience; hunger erodes it
             if (since > patience && g.Energy < 85) { g.AvoidSite(w.Hub.P, 1800); return "nothing caught here for " + (int)(since / 60) + " min, moving on"; }
             if (Displaced(w) > 0.25f) return "web is wrecked, taking it down to rebuild";
-            if (w.Age > w.Tenure && g.Energy > 35)
+            if (w.Age > w.Tenure * (1.5f - g.Restless) && g.Energy > 35)
             {
                 g.AvoidSite(w.Hub.P, 5400); g.Explore(600);
                 return "restless after " + (int)(w.Age / 60) + " min here, off to explore somewhere new";
             }
-            if (Tattered(w) > 0.5f) return "web is more patch than web, renewing it";
-            if ((w.Age > 4 * 3600 || w.Wear > 0.5f) && g.Hour >= 17.5f && g.Hour < 22) return "evening: replacing yesterday's web (silk " + (int)((1 - w.Wear) * 100) + "% fresh)";
+            if (Tattered(w) > 0.65f - 0.3f * g.Tidy) return "web is more patch than web, renewing it";
+            if ((w.Age > 4 * 3600 || w.Wear > 0.65f - 0.3f * g.Tidy) && g.Hour >= 17.5f && g.Hour < 22) return "evening: replacing yesterday's web (silk " + (int)((1 - w.Wear) * 100) + "% fresh)";
             if (w.Wear > 0.92f) return "the silk has lost its stick, building fresh";
             return null;
         }

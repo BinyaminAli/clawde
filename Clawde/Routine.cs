@@ -18,6 +18,8 @@ namespace DeskSpider
             float r = M.R(0, 1);
             if (g.Light > 0.7f && r < 0.18f) { yield return DayRest(); yield break; }
             if (sac != null && r < 0.45f) { yield return VisitSac(sac); yield break; }
+            var kw = M.Chance(0.08f + 0.3f * g.Social) ? KinWeb(1100) : null;
+            if (kw != null && g.Energy > 40) { yield return VisitKin(kw); yield break; }
             if (r < 0.62f) { yield return Dangle(); yield break; }
             if (r < 0.8f && w != null && Usable(w)) { yield return Inspect(w); yield break; }
             yield return Wander();

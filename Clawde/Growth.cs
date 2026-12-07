@@ -31,13 +31,14 @@ namespace DeskSpider
             selfLoaded = true;
             try
             {
-                if (!File.Exists(SelfPath)) { if (IsChild || Plat.Profile != null) { Stage = 1; Growth = 0; SaveSelf(); } return; }
+                if (!File.Exists(SelfPath)) { EnsureTraits(); if (IsChild || Plat.Profile != null) Stage = 1; Growth = 0; SaveSelf(); return; }
                 var d = J.Parse(File.ReadAllText(SelfPath));
                 Stage = Math.Max(1, Math.Min(AdultStage, J.I(d, "stage", 4)));
                 Growth = (float)J.D(d, "growth", 0);
                 Trust = (float)J.D(d, "trust", 0.15);
                 LegacyWebs = J.B(d, "legacy_webs");
-                BroodLoad(d); FamilyLoad(d);
+                BroodLoad(d); FamilyLoad(d); TraitsLoad(d);
+                if (J.Get(d, "traits") == null) SaveSelf();
             }
             catch { }
         }
@@ -47,7 +48,7 @@ namespace DeskSpider
             try
             {
                 var d = new Dictionary<string, object> { { "stage", Stage }, { "growth", Math.Round(Growth, 3) }, { "trust", Math.Round(Trust, 3) }, { "legacy_webs", LegacyWebs } };
-                BroodSave(d); FamilySave(d);
+                BroodSave(d); FamilySave(d); if (traitsSet) TraitsSave(d);
                 File.WriteAllText(SelfPath, J.Str(d));
             }
             catch { }

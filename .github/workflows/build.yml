@@ -3,6 +3,8 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: windows-latest
@@ -14,11 +16,22 @@ jobs:
       - name: Package
         shell: powershell
         run: |
-          New-Item -ItemType Directory pkg/Clawde, pkg/Arena | Out-Null
-          Copy-Item Clawde/Clawde.exe pkg/Clawde/
-          Copy-Item Arena/ArenaHub.exe pkg/Arena/
-          Copy-Item README.md pkg/
+          New-Item -ItemType Directory pkg/Clawde/Clawde, pkg/Clawde/Arena | Out-Null
+          Copy-Item Clawde/Clawde.exe pkg/Clawde/Clawde/
+          Copy-Item Arena/ArenaHub.exe pkg/Clawde/Arena/
+          Copy-Item README.md, install.ps1, update.ps1 pkg/Clawde/
+          Compress-Archive pkg/Clawde/* Clawde-win.zip
       - uses: actions/upload-artifact@v4
         with:
           name: clawde-win-x64
           path: pkg
+      - name: Publish release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v1.${{ github.run_number }}" Clawde-win.zip Clawde/Clawde.exe Arena/ArenaHub.exe \
+            --title "Clawde v1.${{ github.run_number }}" \
+            --notes "Built from ${GITHUB_SHA::7}. Download Clawde-win.zip, unzip anywhere, run Clawde\Clawde.exe (keep the Arena folder beside it)." \
+            --latest

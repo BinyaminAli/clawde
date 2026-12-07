@@ -4,6 +4,10 @@ A wireframe orb-weaver spider that lives on your Windows desktop. It walks along
 
 ## Install (Windows 10/11)
 
+**Easiest:** download `Clawde-win.zip` from the [latest release](https://github.com/BinyaminAli/clawde/releases/latest), unzip it anywhere and run `Clawde\Clawde.exe` (keep the `Arena` folder next to it). Windows SmartScreen may warn because the exe is unsigned: click *More info → Run anyway*.
+
+**Or** let PowerShell build and install it (adds a Start menu entry and the updater):
+
 Open PowerShell and run:
 
 ```powershell

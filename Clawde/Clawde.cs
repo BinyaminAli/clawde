@@ -1042,7 +1042,7 @@ namespace DeskSpider
         Stack<IEnumerator> stack = new Stack<IEnumerator>();
         bool waiting = true, goOk;
         public Web MyWeb, BuildingWeb;
-        public bool ForceBuild; public string State = "init";
+        public bool ForceBuild, askedBuild; public string State = "init";
 
         public Brain(Game game, Spider s) { g = game; sp = s; }
 
@@ -1158,6 +1158,7 @@ namespace DeskSpider
                 {
                     ForceBuild = false;
                     M.Log("asked to build a web here");
+                    askedBuild = true;
                     for (int k = 0; k < 3; k++)
                     {
                         var fw = g.FindSite(sp) ?? g.FindSite(sp, true);
@@ -1168,6 +1169,7 @@ namespace DeskSpider
                         if (MyWeb == fw) { if (old != null && old != fw) g.Abandon(old); break; }
                         g.Abandon(fw);
                     }
+                    askedBuild = false;
                     continue;
                 }
                 if (g.Online && (g.Energy < 70 || g.PilferTest) && M.Chance(g.PilferTest ? 1f : 0.5f))
@@ -1283,6 +1285,25 @@ namespace DeskSpider
             int m = w.Verts.Count;
             yield return GoNode(w.Verts[0], 95);
             if (!goOk) { Abort(w); yield break; }
+            // survey: before committing silk, a spider pauses at the spot, tastes the air and walks the anchor line
+            State = "survey";
+            yield return Still(M.R(1.5f, 4f));
+            if (sp.Interrupted) { Abort(w); yield break; }
+            if (m > 1 && w.SurfEdge[0] && M.Chance(0.6f))
+            {
+                yield return GoNode(w.Verts[1], 70);
+                if (sp.Interrupted) { Abort(w); yield break; }
+                if (goOk) yield return Still(M.R(0.8f, 2.2f));
+                yield return GoNode(w.Verts[0], 80);
+                if (!goOk) { Abort(w); yield break; }
+            }
+            if (!askedBuild && M.Chance(0.1f + (g.Rain > 0.1f ? 0.3f : 0) + (Math.Abs(g.Wind) > 35 ? 0.2f : 0)))
+            {
+                M.Log("didn't like the feel of this spot, moving on");
+                Abort(w); g.AvoidSite(w.Hub.P, 900); g.Abandon(w);
+                yield break;
+            }
+            State = "build-goto";
             // old silk in the way (an abandoned web of mine): reel it in and eat it before starting
             {
                 var poly = new V2[m]; for (int i = 0; i < m; i++) poly[i] = w.Verts[i].P;

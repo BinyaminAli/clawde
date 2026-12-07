@@ -564,6 +564,7 @@ namespace DeskSpider
             foreach (var r in Rivals.Values)
             {
                 if (Time - r.SeenT > 3 && Time - r.LastHitMeT > 3) continue;
+                if (IsKin(r.Id)) continue;                                  // family: never a rival
                 if (best == null || V2.Dist(Sp.Pos, r.Pos) < V2.Dist(Sp.Pos, best.Pos)) best = r;
             }
             return best;
@@ -1257,7 +1258,7 @@ namespace DeskSpider
             foreach (var fw in g.Foreign.Values)
             {
                 if (g.Time - fw.SeenT > 900 || fw.Springs.Count < 6) continue;
-                Rival r; if (!g.Rivals.TryGetValue(fw.Owner, out r) || r.Mem == null) continue;
+                Rival r; if (!g.Rivals.TryGetValue(fw.Owner, out r) || r.Mem == null || g.IsKin(fw.Owner)) continue;
                 bool ownerAway = g.RaidTest || g.Time - r.SeenT > 12 || V2.Dist(r.LastPos, fw.Center) > fw.Radius + 250;
                 if (!ownerAway) continue;
                 float motive = 0;
@@ -1464,7 +1465,7 @@ namespace DeskSpider
             ForeignWeb best = null; float bd = 1600;
             foreach (var fw in g.Foreign.Values)
             {
-                if (fw.Springs.Count < 10) continue;
+                if (fw.Springs.Count < 10 || g.IsKin(fw.Owner)) continue;
                 Rival r; if (!g.PilferTest && g.Rivals.TryGetValue(fw.Owner, out r) && g.Time - r.SeenT < 10 && V2.Dist(r.LastPos, fw.Center) < fw.Radius + 60) continue;
                 float d = V2.Dist(sp.Pos, fw.Center);
                 if (d < bd) { bd = d; best = fw; }
@@ -1477,7 +1478,7 @@ namespace DeskSpider
             web = null; PFly best = null; float bd = 1400;
             foreach (var pf in g.PreyMemory.Values)
             {
-                if (pf.State != "stuck" || pf.Owner == g.MyId || pf.Web == null) continue;
+                if (pf.State != "stuck" || pf.Owner == g.MyId || pf.Web == null || g.IsKin(pf.Owner)) continue;
                 ForeignWeb fw; if (!g.Foreign.TryGetValue(pf.Owner + ":" + pf.Web, out fw)) continue;
                 Rival r; if (!g.PilferTest && g.Rivals.TryGetValue(pf.Owner, out r) && g.Time - r.SeenT < 8 && V2.Dist(r.LastPos, pf.Pos) < 250) continue;  // owner is home
                 float d = V2.Dist(sp.Pos, pf.Pos);

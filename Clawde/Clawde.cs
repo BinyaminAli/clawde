@@ -1824,6 +1824,11 @@ namespace DeskSpider
             float x = (pm.L + pm.R) / 2f + M.R(-200, 200);
             Sp = new Spider(this, Scale, new V2(x, pm.T + 20));
             Sp.Mode = SMode.Fall; Sp.Rope = true; Sp.RopeP = new V2(x, pm.T); Sp.RopeH = IntPtr.Zero; Sp.RopeSide = 10; Sp.RopeLen = 15; Sp.RopeMode = 1;
+            if (ArgHasAt)
+            {
+                // a spiderling that stayed: it starts where the egg sac was and drops to the nearest surface
+                Sp = new Spider(this, Scale, ArgAt); Sp.Mode = SMode.Fall; Sp.Rope = false;
+            }
             Br = new Brain(this, Sp);
             if (Debug) { Br.ForceBuild = true; SimSpeed = 3; }
 #if MAC
@@ -1898,6 +1903,7 @@ namespace DeskSpider
 #else
         void BuildTray()
         {
+            if (IsChild) return;                              // the youngsters share their mother's tray icon
             menu = new ContextMenuStrip();
             menu.Items.Add("Skip ahead 6 hours", null, delegate { Send(new Dictionary<string, object> { { "type", "clock_test" } }); });
             menu.Items.Add("Change the weather", null, delegate { Send(new Dictionary<string, object> { { "type", "weather_test" } }); });
@@ -2012,6 +2018,7 @@ namespace DeskSpider
             UpdateInput(dt);
             UpdateBond(dt);
             UpdateThought(dt);
+            UpdateFamily(dt);
             // silk is stepped on a fixed 120 Hz clock so it hangs and falls the same on a 60, 100 or 144 Hz screen
             silkAcc = Math.Min(silkAcc + dt, 1 / 15f);
             while (silkAcc >= SilkStep) { WebStep(SilkStep); silkAcc -= SilkStep; }
@@ -2863,6 +2870,9 @@ namespace DeskSpider
             for (int i = 0; i + 1 < args.Length; i++)
             {
                 if (args[i] == "--name") name = args[++i];
+                else if (args[i] == "--parent") int.TryParse(args[++i], out Game.ArgParent);
+                else if (args[i] == "--kin") Game.ArgKin = args[++i];
+                else if (args[i] == "--at") { var q = args[++i].Split(','); int ax, ay; if (q.Length == 2 && int.TryParse(q[0], out ax) && int.TryParse(q[1], out ay)) { Game.ArgAt = new V2(ax, ay); Game.ArgHasAt = true; } }
                 else if (args[i] == "--color")
                 {
                     var p = args[++i].Split(',');
@@ -2870,6 +2880,7 @@ namespace DeskSpider
                     if (p.Length == 3 && int.TryParse(p[0], out r) && int.TryParse(p[1], out gg) && int.TryParse(p[2], out b)) rgb = new int[] { r, gg, b };
                 }
             }
+            Game.ArgChild = Array.IndexOf(args, "--child") >= 0;
             var safe = new StringBuilder(); foreach (char c in name) safe.Append(char.IsLetterOrDigit(c) ? c : '_');
             M.LogName = "clawde_" + safe + ".log";
             bool created;

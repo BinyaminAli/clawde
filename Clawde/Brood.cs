@@ -13,7 +13,7 @@ namespace DeskSpider
 
     class EggSac
     {
-        public V2 Anchor, P; public float T, HatchT, Build = 1, BallT; public bool Hatched;
+        public V2 Anchor, P; public float T, HatchT, Build = 1, BallT; public bool Hatched, KidPicked;
         public List<Spiderling> Babies = new List<Spiderling>();
         public float[] Fuzz;
     }
@@ -104,6 +104,12 @@ namespace DeskSpider
                     // after a few days of clustering (minutes here) they disperse, each on its own thread
                     if (s.BallT > 120 && M.Chance(dt / 50f))
                     {
+                        if (!s.KidPicked && WantsKid)
+                        {
+                            // this one doesn't balloon off: it stays and becomes a spider of its own
+                            s.KidPicked = true; b.Gone = true; AdoptKid(b.P); Think("stay close, little one", 4);
+                            continue;
+                        }
                         b.Flying = true; b.T = 0;
                         float dir = Math.Abs(Rain) < 0.1f && Math.Abs(Wind) > 1 ? Math.Sign(Wind) : (M.Chance(0.5f) ? 1 : -1);
                         b.V = new V2(dir * M.R(20, 55), M.R(-55, -25));

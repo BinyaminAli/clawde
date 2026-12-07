@@ -291,7 +291,7 @@ namespace DeskSpider
         public List<Node> Nodes = new List<Node>();
         public List<Spring> Springs = new List<Spring>();
         public Node Hub; public bool Complete, Damaged, Building, Dragline; public float Age, Life = -1;
-        public float BuiltT = -1, LastCatchT = -1, DecayT; public int Catches; public bool Abandoned; public float Tenure = M.R(900, 2400);
+        public float BuiltT = -1, LastCatchT = -1, DecayT, Idle; public int Catches; public bool Abandoned; public float Tenure = M.R(900, 2400);
         public string NetId; public int NextSid;
         public List<Node> Verts; public bool[] SurfEdge; public List<Spring>[] Frame;
         public List<Node> RadEnd = new List<Node>(); public List<List<Spring>> Radials = new List<List<Spring>>();
@@ -1145,12 +1145,14 @@ namespace DeskSpider
                 yield return null;
                 if (g.ReadyToMoult && g.Energy > 40 && BuildingWeb == null) { yield return Moult(); continue; }
                 // carried or fallen far from its web: a spider has no map of the desktop, so the old web is lost
-                if (g.DisplacedT > lostCheckT) lostCheckT = g.Time;
-                if (MyWeb != null && MyWeb.Hub != null && lostCheckT > 0 && g.Time - lostCheckT < 30 && V2.Dist(sp.Pos, MyWeb.Hub.P) > 420)
+                if (g.DisplacedT > seenDisplacedT)
                 {
-                    lostCheckT = -1;
+                    seenDisplacedT = g.DisplacedT;
+                    if (MyWeb != null && MyWeb.Hub != null && V2.Dist(sp.Pos, MyWeb.Hub.P) > 420)
+                    {
                     M.Log("LOST: ended up far from its web with no thread leading back; starting over here");
                     g.Abandon(MyWeb); MyWeb = null; wanders = 0;
+                    }
                 }
                 if (ForceBuild)
                 {
@@ -1158,7 +1160,7 @@ namespace DeskSpider
                     M.Log("asked to build a web here");
                     for (int k = 0; k < 3; k++)
                     {
-                        var fw = g.FindSite(sp, k > 0) ?? g.FindSite(sp, true);
+                        var fw = g.FindSite(sp) ?? g.FindSite(sp, true);
                         if (fw == null) { M.Log("no place to anchor a web anywhere"); break; }
                         var old = MyWeb;
                         yield return Build(fw);
@@ -1324,6 +1326,7 @@ namespace DeskSpider
             V2 d0 = (w.RadEnd[k0].P - w.Hub.P).Norm();
             for (int q = 0; q < nR; q++) { float c = V2.Dot(d0, (w.RadEnd[q].P - w.Hub.P).Norm()); if (q != k0 && c < bo) { bo = c; kOpp = q; } }
             var laid = new bool[nR];
+            int radFails = 0;
             if (kOpp >= 0)
             {
                 yield return GoNode(w.RadEnd[k0], 85);
@@ -1352,7 +1355,8 @@ namespace DeskSpider
                 Node rk = w.RadEnd[k];
                 if (!rk.Active && !rk.Pinned) continue;
                 yield return GoNode(rk, 85);
-                if (!goOk) { Abort(w); yield break; }
+                if (sp.Interrupted) yield break;
+                if (!goOk) { if (++radFails > 3) { Abort(w); yield break; } continue; }   // skip an unreachable radial rather than give up
                 sp.LayFrom = rk;
                 yield return Straight(Two(Waypoint.OnNode(rk), Waypoint.OnNode(w.Hub)), 70);
                 sp.LayFrom = null;
@@ -1498,12 +1502,12 @@ namespace DeskSpider
                     else { var lg = sp.Legs[M.Rng.Next(8)]; if (!lg.Lost) lg.Twitch = M.R(0.3f, 0.6f); }
                 }
                 t += g.Dt;
-                if (t > leave) { sp.HasUp = false; yield break; }
+                if (t > leave || g.ReadyToMoult) { sp.HasUp = false; yield break; }
                 yield return null;
             }
         }
 
-        float repairT, drinkCd, fidgetT = 3, lostCheckT = -1; int hubFacing = 1; public float HandledBreakT; HashSet<int> ignoredLog = new HashSet<int>();
+        float repairT, drinkCd, fidgetT = 3, seenDisplacedT = -999; int hubFacing = 1; public float HandledBreakT; HashSet<int> ignoredLog = new HashSet<int>();
 
         // A broken strand is re-laid only between points that are still where they belong; a node that fell away
         // entirely is re-laid at its old spot. Dangling remnants are eaten first (CleanLoose), never tied back in.
@@ -1605,7 +1609,7 @@ namespace DeskSpider
                     t += g.Dt; yield return null;
                 }
                 f.Wrapped = true; f.Wrap = 1; sp.Wiggle = false;
-                w.Catches++; w.LastCatchT = g.Time;
+                w.Catches++; w.LastCatchT = g.Time; w.Idle = 0;
                 if (g.Energy > 82 && g.Online && f.NetId >= 0)
                 {
                     // not hungry: leave the bundle hanging in the web for later
@@ -1734,7 +1738,7 @@ namespace DeskSpider
             menu.Items.Add("Change the weather", null, delegate { Send(new Dictionary<string, object> { { "type", "weather_test" } }); });
             menu.Items.Add("Summon a wasp", null, delegate { Send(new Dictionary<string, object> { { "type", "spawn_creature" }, { "kind", "wasp" } }); });
             menu.Items.Add("Release a fly", null, delegate { if (Online) Send(new Dictionary<string, object> { { "type", "spawn_fly" } }); else SpawnFly(); });
-            menu.Items.Add("Build a web now", null, delegate { Br.ForceBuild = true; Br.Restart(); });
+            menu.Items.Add("Build a web now", null, delegate { if (Br.BuildingWeb != null) M.Log("menu: already building"); else { Br.ForceBuild = true; Br.Restart(); } });
             menu.Items.Add("Clear all webs", null, delegate { ClearWebs(); });
             string upd = Path.GetFullPath(Path.Combine(BaseDir, @"..\update.ps1"));
             if (File.Exists(upd))

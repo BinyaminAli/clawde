@@ -74,6 +74,8 @@ namespace DeskSpider
         void UpdateHusks(float dt)
         {
             FakeLoom(dt); NotePrey(dt); DecayAbandoned(dt);
+            // fishing time only counts while the weather lets insects fly
+            var mw = Br.MyWeb; if (mw != null && mw.Complete && Rain < 0.1f) mw.Idle += dt;
             for (int i = Husks.Count - 1; i >= 0; i--)
             {
                 var h = Husks[i]; h.T += dt;
@@ -225,11 +227,11 @@ namespace DeskSpider
             if (Prio >= 4 || g.Time < startleCd) return false;
             if (d > 40 + 90 * startle) return false;                     // only a real lunge at it counts, not ordinary mouse traffic
             if (closing < 550 + (1 - startle) * 600) return false;
-            startleCd = g.Time + 2.5f;
+            startleCd = g.Time + 4f;
             if (BuildingWeb != null)
             {
                 // mid-construction: it stops dead, holds still, then carries on
-                sp.PauseT = M.R(1.5f, 3.5f); sp.Flinch = 0.3f; startle = Math.Max(0.3f, startle * 0.8f);
+                sp.PauseT = M.R(1.5f, 3.5f); sp.Flinch = 0.3f; startle = Math.Max(0.2f, startle * 0.65f);
                 M.Log("STARTLE: stops dead mid-build");
                 return false;
             }
@@ -369,8 +371,8 @@ namespace DeskSpider
             if (!w.Complete || w.BuiltT < 0) return null;
             string fl = Path.Combine(Game.BaseDir, "renew_" + g.Name + ".flag");
             if (g.Debug && File.Exists(fl)) { try { File.Delete(fl); } catch { } return "renewal requested (debug)"; }
-            float since = g.Time - Math.Max(w.BuiltT, w.LastCatchT);
-            float patience = (240 + 60 * Math.Min(6, w.Catches)) * (0.4f + 0.6f * g.Energy / 100f);   // productive sites earn patience; hunger erodes it
+            float since = w.Idle;
+            float patience = (360 + 90 * Math.Min(6, w.Catches)) * (0.5f + 0.5f * g.Energy / 100f);   // productive sites earn patience; hunger erodes it
             if (since > patience && g.Energy < 85) { g.AvoidSite(w.Hub.P, 1800); return "nothing caught here for " + (int)(since / 60) + " min, moving on"; }
             if (Displaced(w) > 0.25f) return "web is wrecked, taking it down to rebuild";
             if (w.Age > w.Tenure && g.Energy > 35)

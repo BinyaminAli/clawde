@@ -260,7 +260,7 @@ namespace DeskSpider
             if (w == null || !w.Complete || g.MouseBusy || Prio >= 2 || BuildingWeb != null || !calmStates.Contains(State)) { buzz = Math.Max(0, buzz - dt); return; }
             V2 c = g.CursorPos; float speed = g.CursorVel.Len;
             Spring hit = null; float hs = 0, best = 7;
-            if (speed > 8 && speed < 400)
+            if (speed > 8 && speed < 600)
                 foreach (var s in w.Springs)
                 {
                     if (!s.Active || s.Broken || s.Kind == 3) continue;
@@ -275,6 +275,17 @@ namespace DeskSpider
             Cleanup(); stack.Clear(); waiting = false;
             stack.Push(Wrap(Investigate(buzzS, buzzSt), 1, "curious"));
         }
+
+        // the user plucked a thread: to a spider that is exactly what a struggling insect feels like
+        public void Plucked(Spring s, float st)
+        {
+            if (s == null || s.W != MyWeb || Prio >= 2 || !calmStates.Contains(State) || g.Time < investigateCd) return;
+            if (falseAlarms > 2.5f) { sp.HasFocus = true; sp.Focus = V2.Lerp(s.A.P, s.B.P, st); M.Log("felt the pluck but has learned it is nothing"); return; }
+            investigateCd = g.Time + 4 + 6 * falseAlarms;
+            Cleanup(); stack.Clear(); waiting = false;
+            stack.Push(Wrap(Investigate(s, st), 1, "curious"));
+        }
+        float investigateEndT = -99;
 
         IEnumerator Investigate(Spring s, float st)
         {
@@ -301,6 +312,7 @@ namespace DeskSpider
             if (sp.Interrupted) { sp.HasFocus = false; yield break; }
             sp.HasFocus = true; sp.Focus = p;
             yield return Wait(M.R(0.4f, 1.2f));
+            investigateEndT = g.Time;
             if (V2.Dist(g.CursorPos, sp.Pos) < 30 + 12 * sp.S) { sp.LungeT = 0.25f; falseAlarms += 1; M.Log("lunged at the buzz, nothing to bite"); yield return Wait(0.6f); }
             else { falseAlarms += 0.5f; M.Log("nothing there"); }
             sp.HasFocus = false;
@@ -315,8 +327,11 @@ namespace DeskSpider
             float d = V2.Dist(c, sp.Pos);
             float closing = V2.Dot(v, (sp.Pos - c).Norm());
             // anything brushing past right next to it always gets a flinch, whatever it is doing
-            if (d < 35 && v.Len > 250 && g.Time > flinchCd) { flinchCd = g.Time + 2f; sp.Flinch = 0.25f; }
+            // while it is checking out a buzz (and just after) the pointer is "prey": only a real swipe scares it
+            bool curious = State == "investigate" || g.Time - investigateEndT < 4;
+            if (d < 35 && v.Len > (curious ? 1200 : 600) && g.Time > flinchCd) { flinchCd = g.Time + 2f; sp.Flinch = 0.25f; }
             if (Prio >= 4 || g.Time < startleCd) return false;
+            if (curious && v.Len < 1400) return false;
             if (d > 40 + 90 * startle) return false;                     // only a real lunge at it counts, not ordinary mouse traffic
             if (closing < 550 + (1 - startle) * 600) return false;
             startleCd = g.Time + 4f;

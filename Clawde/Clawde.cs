@@ -1764,8 +1764,15 @@ namespace DeskSpider
         public float Scale = 1.3f; public bool HaloOn = true, Paused; public int SimSpeed = 1;
 
 #if !MAC
-        NotifyIcon tray; ContextMenuStrip menu;
+        NotifyIcon tray; ContextMenuStrip menu; FlyPanel flyPanel;
 #endif
+        public float FlyStream;      // flies released per minute by the feeding stream (0 = off)
+        float flyStreamAcc;
+        public void ReleaseFlies(int n)
+        {
+            if (Online) Send(new Dictionary<string, object> { { "type", "spawn_flies" }, { "count", n } });
+            else for (int i = 0; i < n; i++) SpawnFly();
+        }
         Stopwatch sw = Stopwatch.StartNew(); double last;
         V2 cursor, lastCursor, cursorVel; bool dragSpider; Node dragNode; V2 grabOff;
         bool hoverSpider; Spring hoverSpring; bool cursorHand;
@@ -1830,7 +1837,10 @@ namespace DeskSpider
         {
             var menu = MacPlat.NewMenu();
             MacPlat.AddItem(menu, "Release a fly", delegate { if (Online) Send(new Dictionary<string, object> { { "type", "spawn_fly" } }); else SpawnFly(); });
-            MacPlat.AddItem(menu, "Release 10 flies", delegate { if (Online) Send(new Dictionary<string, object> { { "type", "spawn_flies" }, { "count", 10 } }); else for (int i = 0; i < 10; i++) SpawnFly(); });
+            MacPlat.AddItem(menu, "Release 10 flies", delegate { ReleaseFlies(10); });
+            MacPlat.AddItem(menu, "Release 50 flies", delegate { ReleaseFlies(50); });
+            IntPtr streamItem = IntPtr.Zero;
+            streamItem = MacPlat.AddItem(menu, "Keep releasing flies", delegate { FlyStream = FlyStream > 0 ? 0 : 30; MacPlat.SetChecked(streamItem, FlyStream > 0); });
             MacPlat.AddItem(menu, "Build a web now", delegate { if (Br.BuildingWeb != null) M.Log("menu: already building"); else { Br.ForceBuild = true; Br.Restart(); } });
             MacPlat.AddItem(menu, "Invite a mate", delegate { if (Male == null) mForce = true; else M.Log("menu: a male is already here"); });
             MacPlat.AddItem(menu, "Skip ahead 6 hours", delegate { Send(new Dictionary<string, object> { { "type", "clock_test" } }); });
@@ -1875,7 +1885,8 @@ namespace DeskSpider
             menu.Items.Add("Change the weather", null, delegate { Send(new Dictionary<string, object> { { "type", "weather_test" } }); });
             menu.Items.Add("Summon a wasp", null, delegate { Send(new Dictionary<string, object> { { "type", "spawn_creature" }, { "kind", "wasp" } }); });
             menu.Items.Add("Release a fly", null, delegate { if (Online) Send(new Dictionary<string, object> { { "type", "spawn_fly" } }); else SpawnFly(); });
-            menu.Items.Add("Release 10 flies", null, delegate { if (Online) Send(new Dictionary<string, object> { { "type", "spawn_flies" }, { "count", 10 } }); else for (int i = 0; i < 10; i++) SpawnFly(); });
+            menu.Items.Add("Release 10 flies", null, delegate { ReleaseFlies(10); });
+            menu.Items.Add("Fly window...", null, delegate { if (flyPanel == null || flyPanel.IsDisposed) flyPanel = new FlyPanel(this); flyPanel.Show(); flyPanel.Activate(); });
             menu.Items.Add("Build a web now", null, delegate { if (Br.BuildingWeb != null) M.Log("menu: already building"); else { Br.ForceBuild = true; Br.Restart(); } });
             menu.Items.Add("Invite a mate", null, delegate { if (Male == null) mForce = true; else M.Log("menu: a male is already here"); });
             menu.Items.Add("Clear all webs", null, delegate { ClearWebs(); });
@@ -1976,6 +1987,7 @@ namespace DeskSpider
             WetSilk(dt);
             UpdateFlies(dt);
             Sp.Update(dt);
+            if (FlyStream > 0) { flyStreamAcc += dt * FlyStream / 60f; if (flyStreamAcc >= 1) { int n = (int)flyStreamAcc; flyStreamAcc -= n; ReleaseFlies(n); } }
             Sp.UpdateShed(dt); UpdateHusks(dt); UpdateGrowth(dt); UpdateBrood(dt); UpdateMale(dt);
             Br.Update(dt);
             NetUpdate(dt);
@@ -2035,6 +2047,7 @@ namespace DeskSpider
                 dragNode.HoldP = cursor;
                 if (!LDown() || !dragNode.Active) EndDrag();
             }
+            PullOrPluck();
             hoverSpider = false; hoverSpring = null;
             if (!dragSpider && dragNode == null)
             {
@@ -2049,7 +2062,7 @@ namespace DeskSpider
                     }
                 }
             }
-            bool hand = hoverSpider || hoverSpring != null || dragSpider || dragNode != null;
+            bool hand = hoverSpider || hoverSpring != null || dragSpider || dragNode != null || pressSpring != null;
 #if MAC
             if (hand != cursorHand) { cursorHand = hand; MacPlat.SetClickThrough(Form.Handle, !hand); }
 #else
@@ -2079,12 +2092,33 @@ namespace DeskSpider
             }
             else if (hoverSpring != null && hoverSpring.Active)
             {
-                dragNode = SplitSpring(hoverSpring, cursor);
-                dragNode.Held = true; dragNode.HoldP = cursor;
+                // a click only plucks the thread; the silk is pulled out only once the pointer drags it away
+                pressSpring = hoverSpring; pressAt = cursor;
             }
+        }
+        Spring pressSpring; V2 pressAt;
+        void PullOrPluck()
+        {
+            if (pressSpring == null) return;
+            if (!pressSpring.Active) { pressSpring = null; return; }
+            if (LDown())
+            {
+                if (V2.Dist(cursor, pressAt) > 12)
+                {
+                    dragNode = SplitSpring(pressSpring, pressAt);
+                    dragNode.Held = true; dragNode.HoldP = cursor; pressSpring = null;
+                }
+                return;
+            }
+            float t; M.SegDist(pressAt, pressSpring.A.P, pressSpring.B.P, out t);
+            V2 d = (pressSpring.B.P - pressSpring.A.P).Norm();
+            FlexWeb(pressSpring.W, d.Right(), 1.2f);
+            Br.Plucked(pressSpring, t);
+            pressSpring = null;
         }
         void EndDrag()
         {
+            PullOrPluck();
             if (dragSpider) { dragSpider = false; DisplacedT = Time; if (Sp.Mode == SMode.Grab) Sp.Release(cursorVel); }
             if (dragNode != null) { dragNode.Held = false; dragNode = null; }
         }

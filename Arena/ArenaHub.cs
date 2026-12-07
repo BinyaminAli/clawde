@@ -460,7 +460,15 @@ namespace SpiderArena
                     }
                     break;
                 case "spawn_fly": flyTimer = 0; break;
-                case "spawn_flies": { int n = Math.Max(1, Math.Min(20, J.I(m, "count", 10))); if (mons.Count > 0) for (int i = 0; i < n; i++) SpawnFly(0.5); Log("released " + n + " flies"); } break;
+                case "spawn_flies":
+                    {
+                        int n = Math.Max(1, Math.Min(50, J.I(m, "count", 10))), free = 0;
+                        foreach (var f in flies) if (f.State == "free") free++;
+                        n = Math.Min(n, 60 - free);                              // a cap so a forgotten stream can't flood the desktop
+                        if (mons.Count > 0) for (int i = 0; i < n; i++) SpawnFly(0.5);
+                        if (n > 1) Log("released " + n + " flies");
+                    }
+                    break;
                 case "clock_test": if (T - lastWeatherTest > 2) { lastWeatherTest = T; hourOffset += 6; Log("clock shifted: now " + Math.Round(Hour, 1) + "h"); } break;
                 case "weather_test": if (T - lastWeatherTest > 5) { lastWeatherTest = T; weatherT = 0; } break;
                 case "spawn_creature": if (wasps.Count == 0) { waspTimer = 0; waspForced = true; } break;
@@ -642,9 +650,24 @@ namespace SpiderArena
             flies.Add(f);
         }
 
+        // the hand: flies shy away from the mouse pointer, so they can be herded toward a web
+        static double curX = -1e6, curY = -1e6, curSpeed;
+        static void ReadCursor(double dt)
+        {
+            double x, y;
+#if MAC
+            MacPlat.Cursor(out x, out y);
+#else
+            Native.POINT p; Native.GetCursorPos(out p); x = p.X; y = p.Y;
+#endif
+            if (dt > 0 && curX > -1e5) curSpeed = curSpeed * 0.7 + 0.3 * Math.Sqrt((x - curX) * (x - curX) + (y - curY) * (y - curY)) / Math.Max(dt, 1e-3);
+            curX = x; curY = y;
+        }
+
         static void Flies(double dt)
         {
             if (mons.Count == 0) return;
+            ReadCursor(dt / Math.Max(0.01, Speed));
             flyTimer -= dt;
             int freeCount = 0; foreach (var f in flies) if (f.State == "free") freeCount++;
             if (flyTimer <= 0 && clients.Count > 0 && rng.NextDouble() > rain * 0.85)
@@ -674,6 +697,14 @@ namespace SpiderArena
                     double cruise = moth ? 85 : 120, jit = moth ? 1500 : 900, vmax = moth ? 150 : 190;   // moths flutter: slow, erratic
                     f.VX += (dx / dl * cruise - f.VX) * k + R(-1, 1) * jit * dt;
                     f.VY += (dy / dl * cruise - f.VY) * k + R(-1, 1) * jit * dt;
+                    double cdx = f.X - curX, cdy = f.Y - curY, cd = Math.Sqrt(cdx * cdx + cdy * cdy);
+                    if (cd < Rules.FlyShyRadius && cd > 0.5)
+                    {
+                        double push = (1 - cd / Rules.FlyShyRadius) * (0.5 + Math.Min(1.0, curSpeed / 500));
+                        f.VX += cdx / cd * push * 1600 * dt; f.VY += cdy / cd * push * 1600 * dt;
+                        if (cd < Rules.FlyShyRadius * 0.6) { f.GX = f.X + cdx / cd * 220; f.GY = f.Y + cdy / cd * 220; f.GoalT = 0.7; }   // keeps fleeing that way
+                        vmax *= 1.7;
+                    }
                     double sp = Math.Sqrt(f.VX * f.VX + f.VY * f.VY); if (sp > vmax) { f.VX *= vmax / sp; f.VY *= vmax / sp; }
                     double px = f.X, py = f.Y;
                     f.X += f.VX * dt; f.Y += f.VY * dt;

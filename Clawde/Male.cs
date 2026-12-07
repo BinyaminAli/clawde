@@ -32,7 +32,7 @@ namespace DeskSpider
             float side = M.Chance(0.5f) ? 1 : -1, x = w.Hub.P.X + side * M.R(350, 800);
             if (x < pm.L + 30 || x > pm.R - 30) x = w.Hub.P.X - side * M.R(350, 800);
             x = M.Clamp(x, pm.L + 30, pm.R - 30);
-            Male = new Spider(this, BodyScale * 0.62f, new V2(x, pm.T + 20));
+            Male = new Spider(this, BodyScale * 0.7f, new V2(x, pm.T + 20));
             Male.Mode = SMode.Fall; Male.Rope = true; Male.RopeP = new V2(x, pm.T); Male.RopeH = IntPtr.Zero; Male.RopeSide = 10; Male.RopeLen = 15; Male.RopeMode = 1;
             ms = MApproach; mt = 0; mTries = 0; mDecided = false; mTarget = null; mForce = false;
             M.Log("MATE: a male abseils down, following the scent of her silk");
@@ -101,7 +101,7 @@ namespace DeskSpider
                     }
                     else if (Male.RouteDone)
                     {
-                        if (V2.Dist(Male.Pos, mTarget.P) < 20 * Male.S) { ms = MCourt; mt = 0; mDecideT = M.R(7, 13); M.Log("MATE: the male reaches the edge of her web and starts plucking a courtship rhythm"); }
+                        if (V2.Dist(Male.Pos, mTarget.P) < 20 * Male.S) { ms = MCourt; mt = 0; mDecideT = M.R(12, 20); M.Log("MATE: the male reaches the edge of her web and starts plucking a courtship rhythm"); }
                         else if (mTries > 4 || mt > 120) { M.Log("MATE: the male can't find a way onto her web"); MaleLeave(); }
                         else MaleGo(mTarget, 75);
                     }
@@ -143,12 +143,12 @@ namespace DeskSpider
                     break;
                 case MMate:
                     Male.Wiggle = ((int)(mt * 3)) % 2 == 0;
-                    if (mt > 11)
+                    if (mt > 22)
                     {
                         SacsLeft = 2; Gravid = 0; SaveSelf();
                         M.Log("MATE: mating done, she will carry eggs; the male hurries away");
                         MaleLeave();
-                        if (M.Chance(0.3f)) Br.ChaseMale();
+                        if (M.Chance(0.15f)) Br.ChaseMale();
                     }
                     break;
                 case MFlee:
@@ -201,7 +201,7 @@ namespace DeskSpider
                 if (g.Male != null && V2.Dist(sp.Pos, g.Male.Pos) < 16 * sp.S)
                 {
                     sp.LungeT = 0.25f;
-                    if (M.Chance(0.4f)) { g.MaleEaten(); yield return Wait(1.5f); yield break; }
+                    if (M.Chance(0.3f)) { g.MaleEaten(); yield return Wait(1.5f); yield break; }
                 }
                 t += g.Dt; yield return null;
             }

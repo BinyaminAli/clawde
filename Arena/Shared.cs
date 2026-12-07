@@ -68,8 +68,9 @@ namespace SpiderShared
         public static double KoTime = 20;             // seconds incapacitated at zero health
         public static double KoRecoverHealth = 35;
         // prey
-        public static double FlySpawnMin = 10, FlySpawnMax = 25;
-        public static double MaxFlies = 7;
+        public static double FlySpawnMin = 6, FlySpawnMax = 16;
+        public static double MaxFlies = 10;
+        public static double FlyShyRadius = 150;      // flies veer away from the mouse pointer inside this distance
         public static double FlyEscapeTime = 30;
 
         static string Key(string n) { return char.ToLowerInvariant(n[0]) + n.Substring(1); }

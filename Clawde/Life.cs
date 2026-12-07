@@ -1,0 +1,398 @@
+// Individual life: defence against looming threats (the mouse cursor), prey remains, silk recycling and web renewal.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using SpiderShared;
+
+namespace DeskSpider
+{
+    class Husk
+    {
+        public V2 P, Vel; public float T, Ang, Spin; public bool Landed, Bundle; public string Kind;
+    }
+
+    partial class Game
+    {
+        public V2 CursorPos { get { return fakeLoomT > 0 ? fakeC : cursor; } }
+        public V2 CursorVel { get { return fakeLoomT > 0 ? fakeV : cursorVel; } }
+        // debug: loom_<name>.flag swoops a phantom cursor at the spider
+        float fakeLoomT, loomCheckT; V2 fakeC, fakeV;
+        void FakeLoom(float dt)
+        {
+            if (fakeLoomT > 0) { fakeLoomT -= dt; fakeC += fakeV * dt; }
+            loomCheckT -= dt; if (loomCheckT > 0 || !Debug) return; loomCheckT = 1;
+            string cf = System.IO.Path.Combine(BaseDir, "cut_" + Name + ".flag");
+            string ff = System.IO.Path.Combine(BaseDir, "cutframe_" + Name + ".flag");
+            bool frameOnly = System.IO.File.Exists(ff);
+            if (frameOnly) { try { System.IO.File.Delete(ff); } catch { } }
+            if ((frameOnly || System.IO.File.Exists(cf)) && Br.MyWeb != null)
+            {
+                // debug: snap a structural strand, like a user dragging through the web
+                try { System.IO.File.Delete(cf); } catch { }
+                var cands = new List<Spring>(); foreach (var s in Br.MyWeb.Springs) if (s.Active && (frameOnly ? s.Kind == 0 : s.Kind <= 1)) cands.Add(s);
+                if (cands.Count > 0) { var s = cands[M.Rng.Next(cands.Count)]; Break(s); M.Log("debug: cut a " + (s.Kind == 0 ? "frame" : "radial") + " strand"); }
+            }
+            string fl = System.IO.Path.Combine(BaseDir, "loom_" + Name + ".flag");
+            if (!System.IO.File.Exists(fl)) return;
+            try { System.IO.File.Delete(fl); } catch { }
+            V2 dir = V2.FromAngle(M.R(0, 6.28f));
+            fakeC = Sp.Pos + dir * 150; fakeV = -dir * 900; fakeLoomT = 0.15f;
+            M.Log("debug: phantom cursor swoop");
+        }
+        public bool MouseBusy { get { return dragSpider || dragNode != null || LDown(); } }
+
+        // ---------------- prey remains: sucked-dry husks are cut loose and dropped; wrapped bundles fall when their strand goes
+        public List<Husk> Husks = new List<Husk>();
+
+        public void DropHusk(V2 p, string kind, bool bundle)
+        {
+            var h = new Husk(); h.P = p; h.Kind = kind; h.Bundle = bundle;
+            h.Vel = new V2(M.R(-25, 25), M.R(-20, 10)); h.Ang = M.R(0, 6.28f); h.Spin = M.R(-6, 6);
+            Husks.Add(h);
+            if (Husks.Count > 24) Husks.RemoveAt(0);
+        }
+
+        void UpdateHusks(float dt)
+        {
+            FakeLoom(dt); NotePrey(dt);
+            for (int i = Husks.Count - 1; i >= 0; i--)
+            {
+                var h = Husks[i]; h.T += dt;
+                if (!h.Landed)
+                {
+                    h.Vel.Y += 700 * dt; h.Vel *= (1 - 1.8f * dt);           // light and papery: lots of drag
+                    h.Vel.X += (float)Math.Sin(h.T * 5 + h.Ang) * 40 * dt;   // flutters as it falls
+                    V2 prev = h.P; h.P += h.Vel * dt; h.Ang += h.Spin * dt;
+                    foreach (var s in World.Segs)
+                    {
+                        if (!s.Hz || s.N.Y > -0.5f || h.P.X < s.A || h.P.X > s.B) continue;
+                        if (prev.Y <= s.C - 1 && h.P.Y > s.C - 1.5f) { h.P.Y = s.C - 1.5f; h.Landed = true; break; }
+                    }
+                    if (h.P.Y > World.V.B + 20) h.T = 999;
+                }
+                if (h.T > 90) Husks.RemoveAt(i);
+            }
+        }
+
+        void DrawHusks()
+        {
+            float s = Math.Max(1f, Scale * 0.85f);
+            foreach (var h in Husks)
+            {
+                int a = h.T > 75 ? (int)(255 * (90 - h.T) / 15) : 255; if (a <= 0) continue;
+                V2 d = V2.FromAngle(h.Ang), r = d.Right();
+                if (h.Bundle)
+                {
+                    uint c = Canvas.Col(a * 3 / 4, 225, 225, 230);
+                    Cv.Ellipse(h.P, d, r, 4.5f * s, 3f * s, 10, c, 0);
+                    Cv.Line(h.P - d * (3 * s), h.P + d * (3 * s), c, 0);
+                }
+                else
+                {
+                    uint c = Canvas.Col(a * 2 / 3, 140, 120, 95);                // dried, hollow exoskeleton
+                    Cv.Ellipse(h.P, d, r, (h.Kind == "moth" ? 3f : 2.2f) * s, 1.3f * s, 8, c, 0);
+                    Cv.Line(h.P, h.P + (r * 1.2f - d * 0.5f) * (3 * s), c, 0);   // crumpled wing
+                    if (h.Kind == "moth") Cv.Line(h.P, h.P - (r * 1.2f + d * 0.5f) * (3 * s), c, 0);
+                }
+            }
+        }
+
+        // ---------------- silk recycling: eating a strand returns part of its protein (hub-verified)
+        public void EatSilk(Spring s)
+        {
+            if (!s.Active) return;
+            Break(s);
+            if (Online && s.W.NetId != null)
+                Send(new Dictionary<string, object> { { "type", "silk_eaten" }, { "web", s.W.NetId }, { "springs", new int[] { s.Id } } });
+            else if (!Online) Energy = Math.Min((float)Rules.MaxEnergy, Energy + V2.Dist(s.A.P, s.B.P) * (float)(Rules.SilkEnergyPerPx * Rules.SilkRecycle));
+        }
+
+        // ---------------- web flexing: a startled orb weaver shakes its web so hard it blurs
+        public void FlexWeb(Web w, V2 dir, float amp)
+        {
+            if (w == null || w.Hub == null) return;
+            foreach (var n in w.Nodes)
+            {
+                if (!n.Active || n.Pinned || n.Held) continue;
+                float d = V2.Dist(n.P, w.Hub.P); if (d > 70) continue;
+                n.P += dir * (amp * (1 - d / 70));
+            }
+        }
+
+        // ---------------- site memory: places that gave nothing are avoided for a while
+        class Avoid { public V2 P; public float Until; }
+        List<Avoid> avoids = new List<Avoid>();
+        float exploreUntil = -1;
+        public void AvoidSite(V2 p, float secs) { var a = new Avoid(); a.P = p; a.Until = Time + secs; avoids.Add(a); avoids.RemoveAll(x => x.Until < Time); }
+        public void Explore(float secs) { exploreUntil = Time + secs; }
+        float SiteFactor(V2 hub)
+        {
+            float f = 1f;
+            foreach (var a in avoids) if (Time < a.Until && V2.Dist(hub, a.P) < 260) f *= 0.03f;
+            // restless: a new place far away appeals more than one nearby (cancels the usual preference for short trips)
+            if (Time < exploreUntil) { float d = V2.Dist(Sp.Pos, hub); f *= (1 + d / 900) * (1 + d / 900); }
+            // prefer flight paths: places where flying prey has been seen recently
+            int n = 0; foreach (var p in preyMap) if (V2.Dist(p.P, hub) < 250) n++;
+            return f * (1 + Math.Min(1.5f, n * 0.12f));
+        }
+
+        // ---------------- prey map: where flying insects have been seen (only what the spider actually sensed)
+        class Sighting { public V2 P; public float T; }
+        List<Sighting> preyMap = new List<Sighting>();
+        float preyNoteT;
+        void NotePrey(float dt)
+        {
+            preyNoteT -= dt; if (preyNoteT > 0) return; preyNoteT = 2;
+            foreach (var pf in SeenFlies.Values)
+                if (pf.State == "free" && Time - pf.T < 1) { var s = new Sighting(); s.P = pf.Pos; s.T = Time; preyMap.Add(s); }
+            preyMap.RemoveAll(x => Time - x.T > 1800);
+            if (preyMap.Count > 300) preyMap.RemoveRange(0, preyMap.Count - 300);
+        }
+
+        // Hungry spiders invest in bigger capture areas; sated ones build small; starving ones can't afford the silk.
+        float WebSizeFactor()
+        {
+            if (Energy < 25) return 0.7f;
+            if (Energy < 70) return 1.15f;
+            if (Energy > 88) return 0.8f;
+            return 1f;
+        }
+
+        public Fly CaughtFresh(Web w)
+        {
+            foreach (var f in Flies) if (!f.Dead && !f.Taken && !f.Wrapped && f.Sp != null && f.Sp.W == w) return f;
+            return null;
+        }
+    }
+
+    partial class Brain
+    {
+        float startle = 1f, startleCd, flinchCd;
+
+        int Larder(Web w) { int n = 0; foreach (var f in g.Flies) if (!f.Dead && f.Wrapped && !f.Taken && f.Sp != null && f.Sp.W == w) n++; return n; }
+
+        // A fast-approaching object (the mouse cursor) is a looming predator. Spiders feel the air it pushes and see the
+        // shadow grow; repeated harmless passes habituate them.
+        bool Loom(float dt)
+        {
+            startle = Math.Min(1f, startle + dt / 60f);
+            if (g.MouseBusy || sp.Mode != SMode.Walk) return false;
+            V2 c = g.CursorPos, v = g.CursorVel;
+            float d = V2.Dist(c, sp.Pos);
+            float closing = V2.Dot(v, (sp.Pos - c).Norm());
+            // anything brushing past right next to it always gets a flinch, whatever it is doing
+            if (d < 50 && v.Len > 120 && g.Time > flinchCd) { flinchCd = g.Time + 0.8f; sp.Flinch = 0.25f; }
+            if (Prio >= 4 || g.Time < startleCd) return false;
+            if (d > 90 + 110 * startle) return false;
+            if (closing < 300 + (1 - startle) * 500) return false;
+            startleCd = g.Time + 2;
+            if (BuildingWeb != null)
+            {
+                // mid-construction: don't abandon the work, just freeze for a moment
+                if (d < 120) { sp.Flinch = 0.3f; startle = Math.Max(0.35f, startle * 0.85f); }
+                return false;
+            }
+            bool onSilk = sp.Rest != null && (sp.Rest.Nd != null || sp.Rest.Sp != null);
+            IEnumerator beh; string mood;
+            if (onSilk && MyWeb != null && State == "hub")
+            {
+                if (d < 90 && M.Chance(0.5f)) { beh = DropAway(); mood = "drop"; }
+                else { beh = Shake(MyWeb, c); mood = "web-flex"; }
+            }
+            else if (onSilk) { beh = DropAway(); mood = "drop"; }
+            else if (d < 110) { beh = Flee(c); mood = "flee"; }
+            else { beh = Still(M.R(1.5f, 4f)); mood = "freeze"; }
+            startle = Math.Max(0.35f, startle * 0.85f);
+            Cleanup(); stack.Clear(); waiting = false;
+            stack.Push(Wrap(beh, 4, mood));
+            M.Log("STARTLE " + mood + ": cursor " + (int)d + "px closing at " + (int)closing + "px/s (sensitivity " + startle.ToString("0.00") + ")");
+            return true;
+        }
+
+        IEnumerator Shake(Web w, V2 from)
+        {
+            State = "web-flex";
+            V2 dir = (sp.Pos - from).Norm(); if (dir.Len2 < 0.5f) dir = new V2(0, 1);
+            float t = 0, dur = M.R(1.2f, 2.4f), tick = 0; int sign = 1;
+            while (t < dur)
+            {
+                if (sp.Interrupted || !Usable(w)) yield break;
+                tick -= g.Dt;
+                if (tick <= 0) { tick = 0.055f; sign = -sign; g.FlexWeb(w, dir, sign * 3.5f * (1 - t / dur * 0.6f)); }
+                t += g.Dt; yield return null;
+            }
+            yield return Still(M.R(1, 2.5f));
+        }
+
+        // Let go and drop on a safety line, hang motionless, then carry on (the rope brings it back up).
+        IEnumerator DropAway()
+        {
+            State = "drop";
+            if (sp.Mode == SMode.Walk) { sp.ForceDescend = true; sp.StartFall(true); }
+            float t = 0; while (sp.Mode != SMode.Walk && t < 8) { t += g.Dt; yield return null; }
+            sp.ForceDescend = false;
+            yield return Still(M.R(3, 8));
+        }
+
+        IEnumerator Flee(V2 from)
+        {
+            State = "flee";
+            var s = g.NearestSeg(sp.Pos, 14);
+            if (s == null || s.Len < 40) { yield return Still(2); yield break; }
+            float a = s.Along(sp.Pos), dir = a >= s.Along(from) ? 1 : -1;
+            float target = a + dir * M.R(140, 260);
+            if (target < s.A + 10 || target > s.B - 10) target = a - dir * M.R(140, 260);   // cornered: dash past
+            target = M.Clamp(target, s.A + 10, s.B - 10);
+            yield return GoSurf(s, target, 230);
+            yield return Still(M.R(2, 5));
+        }
+
+        IEnumerator Still(float secs)
+        {
+            Halt(); sp.Frozen = true;
+            float t = 0; while (t < secs) { if (sp.Interrupted) { sp.Frozen = false; yield break; } t += g.Dt; yield return null; }
+            sp.Frozen = false;
+        }
+
+        // ---------------- web upkeep
+        // How far the anchor points have moved with their windows since the web was finished.
+        V2 Shift(Web w)
+        {
+            V2 sum = new V2(0, 0); int n = 0;
+            foreach (var v in w.Verts) if (v.Pinned && v.HasHome) { sum += v.P - v.Home; n++; }
+            return n > 0 ? sum / n : new V2(0, 0);
+        }
+        bool InPlace(Node n, V2 sh, float tol) { return n.Pinned || !n.HasHome || V2.Dist(n.P, n.Home + sh) < tol; }
+        bool Good(Node n, HashSet<Node> anch, V2 sh) { return (n.Active || n.Pinned) && anch.Contains(n) && InPlace(n, sh, 22); }
+        bool Gone(Node n) { return !n.Active && !n.Pinned && !n.Held && n.HasHome; }
+
+        float Displaced(Web w)
+        {
+            if (!w.Complete) return 0;
+            V2 sh = Shift(w); int tot = 0, bad = 0;
+            foreach (var n in w.Nodes) if (n.Active && !n.Pinned && n.HasHome) { tot++; if (!InPlace(n, sh, 30)) bad++; }
+            return tot == 0 ? 0 : bad / (float)tot;
+        }
+
+        // A strand with a free, dangling end: the remains of a break.
+        Spring FindLoose(Web w, out Node tip)
+        {
+            tip = null;
+            if (!w.Complete) return null;
+            foreach (var s in w.Springs)
+            {
+                if (!s.Active || s.Kind == 3) continue;
+                foreach (var e in new Node[] { s.A, s.B })
+                    if (e.Deg == 1 && !e.Pinned && !e.Held && e != w.Hub && g.Time - e.RestoredT > 90) { tip = e; return s; }
+            }
+            return null;
+        }
+
+        // Real spiders don't tie broken ends back in: they gather up the loose threads (and eat them) before re-spinning.
+        IEnumerator CleanLoose(Web w)
+        {
+            State = "clean-up";
+            int eaten = 0;
+            for (int k = 0; k < 60; k++)
+            {
+                Node tip; var s = FindLoose(w, out tip);
+                if (s == null) break;
+                Node root = s.A == tip ? s.B : s.A;
+                yield return GoNode(root, 80);
+                if (sp.Interrupted) yield break;
+                if (!goOk) break;
+                sp.HasFocus = true; sp.Focus = tip.P; sp.Wiggle = true;
+                yield return Wait(0.3f);
+                sp.Wiggle = false; sp.HasFocus = false;
+                if (!s.Active) continue;
+                g.EatSilk(s); eaten++;
+                g.RebuildActiveNow();
+            }
+            if (eaten > 0) M.Log("gathered up " + eaten + " loose strands");
+        }
+
+        // ---------------- web economics
+        float Tattered(Web w)
+        {
+            if (w.Spiral.Count == 0) return 0;
+            int b = 0; foreach (var s in w.Spiral) if (s.Broken) b++;
+            return b / (float)w.Spiral.Count;
+        }
+
+        // Should the current web be taken down? Returns a reason or null.
+        string RenewReason(Web w)
+        {
+            if (!w.Complete || w.BuiltT < 0) return null;
+            string fl = Path.Combine(Game.BaseDir, "renew_" + g.Name + ".flag");
+            if (g.Debug && File.Exists(fl)) { try { File.Delete(fl); } catch { } return "renewal requested (debug)"; }
+            float since = g.Time - Math.Max(w.BuiltT, w.LastCatchT);
+            float patience = (240 + 60 * Math.Min(6, w.Catches)) * (0.4f + 0.6f * g.Energy / 100f);   // productive sites earn patience; hunger erodes it
+            if (since > patience && g.Energy < 85) { g.AvoidSite(w.Hub.P, 1800); return "nothing caught here for " + (int)(since / 60) + " min, moving on"; }
+            if (Displaced(w) > 0.25f) return "web is wrecked, taking it down to rebuild";
+            if (w.Age > w.Tenure && g.Energy > 35)
+            {
+                g.AvoidSite(w.Hub.P, 5400); g.Explore(600);
+                return "restless after " + (int)(w.Age / 60) + " min here, off to explore somewhere new";
+            }
+            if (Tattered(w) > 0.5f) return "web is more patch than web, renewing it";
+            if (w.Age > 4 * 3600 && g.Hour >= 17.5f && g.Hour < 22) return "evening: replacing yesterday's web";
+            return null;
+        }
+
+        // Orb weavers eat their old web: spiral first, from the hub outwards, then reel in the scaffolding from a solid perch.
+        IEnumerator TakeDown(Web w)
+        {
+            State = "take-down";
+            // finish the larder first: nothing stored in this web goes to waste
+            for (int k = 0; k < 4; k++)
+            {
+                Fly st = null;
+                foreach (var f in g.Flies) if (!f.Dead && !f.Taken && f.Wrapped && f.Sp != null && f.Sp.W == w) { st = f; break; }
+                if (st == null) break;
+                yield return Hunt(st);
+                if (sp.Interrupted) yield break;
+                State = "take-down";
+            }
+            yield return GoNode(w.Hub, 70);
+            if (goOk)
+            {
+                Node cur = w.Hub; int eaten = 0;
+                for (int i = w.Spiral.Count - 1; i >= 0; i--)
+                {
+                    var s = w.Spiral[i]; if (!s.Active) continue;
+                    if (sp.Interrupted) yield break;
+                    if (cur != s.B)
+                    {
+                        yield return GoNode(s.B, 85);
+                        if (sp.Interrupted) yield break;
+                        if (!goOk) { g.EatSilk(s); continue; }
+                    }
+                    sp.HasFocus = true; sp.Focus = s.A.P;
+                    yield return Straight(Two(Waypoint.OnNode(s.B), Waypoint.OnNode(s.A)), 75);
+                    if (sp.Interrupted) yield break;
+                    g.EatSilk(s); eaten++; cur = s.A;
+                }
+                sp.HasFocus = false;
+                foreach (var s in w.Springs) if (s.Active && s.Kind == 2) g.EatSilk(s);   // repair patches
+                // walk out to a vertex on a solid surface and reel the rest in from there
+                Node perch = null; float bd = float.MaxValue;
+                foreach (var v in w.Verts) if (v.Pinned && V2.Dist(v.P, sp.Pos) < bd) { bd = V2.Dist(v.P, sp.Pos); perch = v; }
+                if (perch != null) yield return GoNode(perch, 80);
+                M.Log("ate " + eaten + " spiral strands, reeling in the scaffolding");
+            }
+            var rest = new List<Spring>(); foreach (var s in w.Springs) if (s.Active) rest.Add(s);
+            rest.Sort((x, y) => V2.Dist(y.A.P, sp.Pos).CompareTo(V2.Dist(x.A.P, sp.Pos)));   // farthest first
+            sp.Wiggle = true; sp.HasFocus = true; sp.Focus = sp.Pos + sp.F * (8 * sp.S);
+            foreach (var s in rest)
+            {
+                if (sp.Interrupted) break;
+                g.EatSilk(s);
+                yield return Wait(0.07f);
+            }
+            sp.Wiggle = false; sp.HasFocus = false;
+            g.Dissolve(w);
+            if (MyWeb == w) MyWeb = null;
+        }
+    }
+}

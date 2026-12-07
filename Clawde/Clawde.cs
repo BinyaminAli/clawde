@@ -1,0 +1,2538 @@
+// Clawde - a physics based wireframe desktop spider (Claude's entry in the iBug arena).
+// Single file, C# 5, builds with the csc.exe that ships with Windows (.NET Framework 4.x).
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+using SpiderShared;
+
+namespace DeskSpider
+{
+    static class M
+    {
+        public static Random Rng = new Random();
+        public static float R(float a, float b) { return a + (float)Rng.NextDouble() * (b - a); }
+        public static bool Chance(float p) { return Rng.NextDouble() < p; }
+        public static float Clamp(float v, float a, float b) { return v < a ? a : (v > b ? b : v); }
+        public static float Lerp(float a, float b, float t) { return a + (b - a) * t; }
+        public static float Smooth(float t) { t = Clamp(t, 0, 1); return t * t * (3 - 2 * t); }
+        public static float WrapPi(float a)
+        {
+            while (a > Math.PI) a -= (float)(2 * Math.PI);
+            while (a < -Math.PI) a += (float)(2 * Math.PI);
+            return a;
+        }
+        public static float SegDist(V2 p, V2 a, V2 b, out float t)
+        {
+            V2 ab = b - a; float l2 = ab.Len2;
+            t = l2 < 1e-6f ? 0 : Clamp(V2.Dot(p - a, ab) / l2, 0, 1);
+            return V2.Dist(p, a + ab * t);
+        }
+        public static bool SegInt(V2 p1, V2 p2, V2 q1, V2 q2, out float t, out float u)
+        {
+            V2 r = p2 - p1, s = q2 - q1; float den = V2.Cross(r, s);
+            t = 0; u = 0;
+            if (Math.Abs(den) < 1e-9f) return false;
+            V2 qp = q1 - p1;
+            t = V2.Cross(qp, s) / den; u = V2.Cross(qp, r) / den;
+            return t >= 0 && t <= 1 && u >= 0 && u <= 1;
+        }
+        public static string LogName = "clawde.log";
+        public static void Log(string s)
+        {
+            try { File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, LogName), DateTime.Now.ToString("HH:mm:ss ") + s + "\r\n"); } catch { }
+        }
+    }
+
+    // ------------------------------------------------------------------ world: monitors, windows, walkable edges
+    struct RC
+    {
+        public int L, T, R, B;
+        public RC(int l, int t, int r, int b) { L = l; T = t; R = r; B = b; }
+        public bool Contains(float x, float y) { return x >= L && x < R && y >= T && y < B; }
+    }
+    class Win { public IntPtr H; public RC R; public string Cls; }
+
+    // Axis aligned walkable edge. Hz: y=C, x in [A,B]; else x=C, y in [A,B]. N points to the side the spider stands on.
+    class Seg
+    {
+        public bool Hz; public int C, A, B; public V2 N; public IntPtr Hwnd; public int Side;
+        public V2 At(float s) { return Hz ? new V2(s, C) : new V2(C, s); }
+        public float Along(V2 p) { return Hz ? p.X : p.Y; }
+        public float Off(V2 p) { return Hz ? (p.Y - C) * N.Y : (p.X - C) * N.X; }
+        public float Len { get { return B - A; } }
+        public bool Same(IntPtr h, int side, V2 p)
+        {
+            if (Hwnd != h || Side != side) return false;
+            float off = Hz ? p.Y - C : p.X - C;
+            if (Math.Abs(off) > 1.5f) return false;
+            float s = Along(p);
+            return s >= A - 1.5f && s <= B + 1.5f;
+        }
+    }
+
+    class World
+    {
+        public List<RC> Mons = new List<RC>();
+        public RC V;
+        public List<Win> Wins = new List<Win>();
+        public Dictionary<IntPtr, Win> Cur = new Dictionary<IntPtr, Win>(), Prev = new Dictionary<IntPtr, Win>();
+        public List<Seg> Segs = new List<Seg>();
+        public IntPtr Self;
+        Native.EnumWindowsProc enumCb; Native.MonitorEnumProc monCb;
+        StringBuilder sb = new StringBuilder(256);
+        List<Win> tmp = new List<Win>();
+
+        public World() { enumCb = OnWin; monCb = OnMon; }
+
+        bool OnMon(IntPtr h, IntPtr dc, ref Native.RECT r, IntPtr d) { Mons.Add(new RC(r.L, r.T, r.R, r.B)); return true; }
+
+        public bool ScanMonitors()
+        {
+            RC old = V;
+            Mons.Clear();
+            Native.EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, monCb, IntPtr.Zero);
+            if (Mons.Count == 0) Mons.Add(new RC(0, 0, Screen.PrimaryScreen.Bounds.Width, Screen.PrimaryScreen.Bounds.Height));
+            int l = int.MaxValue, t = int.MaxValue, r = int.MinValue, b = int.MinValue;
+            foreach (var m in Mons) { l = Math.Min(l, m.L); t = Math.Min(t, m.T); r = Math.Max(r, m.R); b = Math.Max(b, m.B); }
+            V = new RC(l, t, r, b);
+            return old.L != V.L || old.T != V.T || old.R != V.R || old.B != V.B;
+        }
+
+        bool OnWin(IntPtr h, IntPtr l)
+        {
+            if (h == Self) return true;
+            if (!Native.IsWindowVisible(h) || Native.IsIconic(h)) return true;
+            int cloaked;
+            if (Native.DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+            sb.Length = 0; Native.GetClassName(h, sb, 256);
+            string cls = sb.ToString();
+            bool tray = cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd";
+            int ex = Native.GetWindowLong(h, -20);
+            if (!tray)
+            {
+                if ((ex & 0x80) != 0 || (ex & 0x20) != 0) return true;
+                if (cls == "Progman" || cls == "WorkerW") return true;
+                if (Native.GetWindowTextLength(h) == 0) return true;
+            }
+            Native.RECT r;
+            if (Native.DwmGetWindowAttribute(h, 9, out r, 16) != 0) Native.GetWindowRect(h, out r);
+            if (Native.IsZoomed(h))
+            {
+                int cx = (r.L + r.R) / 2, cy = (r.T + r.B) / 2;
+                foreach (var m in Mons)
+                    if (m.Contains(cx, cy)) { r.L = Math.Max(r.L, m.L); r.T = Math.Max(r.T, m.T); r.R = Math.Min(r.R, m.R); r.B = Math.Min(r.B, m.B); break; }
+            }
+            if (r.R - r.L < 40 || r.B - r.T < 24) return true;
+            var w = new Win(); w.H = h; w.R = new RC(r.L, r.T, r.R, r.B); w.Cls = cls;
+            tmp.Add(w);
+            return true;
+        }
+
+        public void Scan()
+        {
+            tmp = new List<Win>();
+            Native.EnumWindows(enumCb, IntPtr.Zero);
+            Wins = tmp;
+            Prev = Cur; Cur = new Dictionary<IntPtr, Win>();
+            foreach (var w in Wins) Cur[w.H] = w;
+            BuildSegs();
+        }
+
+        static List<int[]> Sub(List<int[]> iv, int a, int b)
+        {
+            var o = new List<int[]>();
+            foreach (var p in iv)
+            {
+                if (b < p[0] || a > p[1]) { o.Add(p); continue; }
+                if (p[0] < a) o.Add(new int[] { p[0], a - 1 });
+                if (p[1] > b) o.Add(new int[] { b + 1, p[1] });
+            }
+            return o;
+        }
+
+        void Emit(List<int[]> iv, bool hz, int c, V2 n, IntPtr h, int side)
+        {
+            foreach (var p in iv)
+                if (p[1] - p[0] >= 6)
+                {
+                    var s = new Seg(); s.Hz = hz; s.C = c; s.A = p[0]; s.B = p[1]; s.N = n; s.Hwnd = h; s.Side = side;
+                    Segs.Add(s);
+                }
+        }
+
+        void MonEdge(bool hz, int c, int a, int b, V2 n, int side, int outside)
+        {
+            var iv = new List<int[]>(); iv.Add(new int[] { a, b });
+            foreach (var o in Mons)
+            {
+                if (hz) { if (outside >= o.T && outside < o.B) iv = Sub(iv, o.L, o.R - 1); }
+                else { if (outside >= o.L && outside < o.R) iv = Sub(iv, o.T, o.B - 1); }
+            }
+            Emit(iv, hz, c, n, IntPtr.Zero, side);
+        }
+
+        void WinEdge(int wi, bool hz, int c, int a, int b, V2 n, int side)
+        {
+            var iv = new List<int[]>();
+            foreach (var m in Mons)
+            {
+                if (hz) { if (c >= m.T && c < m.B) { int lo = Math.Max(a, m.L), hi = Math.Min(b, m.R - 1); if (lo <= hi) iv.Add(new int[] { lo, hi }); } }
+                else { if (c >= m.L && c < m.R) { int lo = Math.Max(a, m.T), hi = Math.Min(b, m.B - 1); if (lo <= hi) iv.Add(new int[] { lo, hi }); } }
+            }
+            for (int j = 0; j < wi && iv.Count > 0; j++)
+            {
+                var o = Wins[j].R;
+                if (hz) { if (c >= o.T && c < o.B) iv = Sub(iv, o.L, o.R - 1); }
+                else { if (c >= o.L && c < o.R) iv = Sub(iv, o.T, o.B - 1); }
+            }
+            Emit(iv, hz, c, n, Wins[wi].H, side);
+        }
+
+        void BuildSegs()
+        {
+            Segs = new List<Seg>();
+            foreach (var m in Mons)
+            {
+                MonEdge(true, m.T, m.L, m.R - 1, new V2(0, 1), 10, m.T - 1);
+                MonEdge(true, m.B - 1, m.L, m.R - 1, new V2(0, -1), 11, m.B);
+                MonEdge(false, m.L, m.T, m.B - 1, new V2(1, 0), 12, m.L - 1);
+                MonEdge(false, m.R - 1, m.T, m.B - 1, new V2(-1, 0), 13, m.R);
+            }
+            for (int i = 0; i < Wins.Count; i++)
+            {
+                var r = Wins[i].R;
+                WinEdge(i, true, r.T - 1, r.L - 1, r.R, new V2(0, -1), 0);
+                WinEdge(i, true, r.B, r.L - 1, r.R, new V2(0, 1), 1);
+                WinEdge(i, false, r.L - 1, r.T - 1, r.B, new V2(-1, 0), 2);
+                WinEdge(i, false, r.R, r.T - 1, r.B, new V2(1, 0), 3);
+            }
+        }
+
+        // Moves a point that is glued to an edge of a window along with that window. False if the window is gone.
+        public bool Track(ref V2 p, IntPtr h, int side)
+        {
+            if (h == IntPtr.Zero) return true;
+            Win b; if (!Cur.TryGetValue(h, out b)) return false;
+            Win a; if (!Prev.TryGetValue(h, out a)) return true;
+            switch (side)
+            {
+                case 0: p.Y += b.R.T - a.R.T; p.X += b.R.L - a.R.L; p.X = M.Clamp(p.X, b.R.L - 1, b.R.R); break;
+                case 1: p.Y += b.R.B - a.R.B; p.X += b.R.L - a.R.L; p.X = M.Clamp(p.X, b.R.L - 1, b.R.R); break;
+                case 2: p.X += b.R.L - a.R.L; p.Y += b.R.T - a.R.T; p.Y = M.Clamp(p.Y, b.R.T - 1, b.R.B); break;
+                case 3: p.X += b.R.R - a.R.R; p.Y += b.R.T - a.R.T; p.Y = M.Clamp(p.Y, b.R.T - 1, b.R.B); break;
+            }
+            return true;
+        }
+
+        public bool InMon(V2 p) { foreach (var m in Mons) if (m.Contains(p.X, p.Y)) return true; return false; }
+        public bool InWin(V2 p, int pad)
+        {
+            foreach (var w in Wins)
+                if (p.X >= w.R.L - pad && p.X < w.R.R + pad && p.Y >= w.R.T - pad && p.Y < w.R.B + pad) return true;
+            return false;
+        }
+        public V2 ClampToMon(V2 p)
+        {
+            if (InMon(p)) return p;
+            float best = float.MaxValue; V2 bp = p;
+            foreach (var m in Mons)
+            {
+                V2 q = new V2(M.Clamp(p.X, m.L + 2, m.R - 3), M.Clamp(p.Y, m.T + 2, m.B - 3));
+                float d = V2.Dist(p, q); if (d < best) { best = d; bp = q; }
+            }
+            return bp;
+        }
+        public static V2 SideN(int side)
+        {
+            switch (side)
+            {
+                case 0: return new V2(0, -1); case 1: return new V2(0, 1); case 2: return new V2(-1, 0); case 3: return new V2(1, 0);
+                case 10: return new V2(0, 1); case 11: return new V2(0, -1); case 12: return new V2(1, 0); default: return new V2(-1, 0);
+            }
+        }
+        public int FindSeg(IntPtr h, int side, V2 p)
+        {
+            for (int i = 0; i < Segs.Count; i++) if (Segs[i].Same(h, side, p)) return i;
+            return -1;
+        }
+        public int NearestSeg(V2 p, float maxD)
+        {
+            int best = -1; float bd = maxD;
+            for (int i = 0; i < Segs.Count; i++)
+            {
+                var s = Segs[i];
+                V2 q = s.At(M.Clamp(s.Along(p), s.A, s.B));
+                float d = V2.Dist(p, q);
+                if (d < bd && s.Off(p) > -2) { bd = d; best = i; }
+            }
+            return best;
+        }
+    }
+
+    // ------------------------------------------------------------------ silk physics (verlet rope network)
+    class Node
+    {
+        public V2 P, PP; public bool Pinned; public IntPtr Hwnd; public int Side;
+        public bool Held; public V2 HoldP; public bool Active; public Web W; public int Deg; public float U;
+        public V2 Home; public bool HasHome; public float RestoredT = -999;   // where the node sat in the finished web
+    }
+    class Spring { public Node A, B; public float Rest; public int Kind; public bool Active, Broken, Repaired; public Web W; public int Id = -1; public float Wet; }
+    // Kind: 0 frame, 1 radial, 2 capture spiral, 3 dragline
+
+    class Web
+    {
+        public List<Node> Nodes = new List<Node>();
+        public List<Spring> Springs = new List<Spring>();
+        public Node Hub; public bool Complete, Damaged, Building, Dragline; public float Age, Life = -1;
+        public float BuiltT = -1, LastCatchT = -1; public int Catches; public float Tenure = M.R(900, 2400);
+        public string NetId; public int NextSid;
+        public List<Node> Verts; public bool[] SurfEdge; public List<Spring>[] Frame;
+        public List<Node> RadEnd = new List<Node>(); public List<List<Spring>> Radials = new List<List<Spring>>();
+        public List<Spring> Spiral = new List<Spring>();
+
+        public Node AddNode(V2 p) { var n = new Node(); n.P = p; n.PP = p; n.W = this; Nodes.Add(n); return n; }
+        public Spring AddSpring(Node a, Node b, int kind)
+        {
+            var s = new Spring(); s.A = a; s.B = b; s.Kind = kind; s.W = this; s.Rest = V2.Dist(a.P, b.P); s.Id = NextSid++;
+            Springs.Add(s); return s;
+        }
+        public void Activate(Spring s, float tension)
+        {
+            if (s.Active || s.Broken) return;
+            s.Active = true; s.Rest = Math.Max(0.5f, V2.Dist(s.A.P, s.B.P) * tension);
+            if (!s.A.Active) { s.A.Active = true; s.A.PP = s.A.P; }
+            if (!s.B.Active) { s.B.Active = true; s.B.PP = s.B.P; }
+            s.A.Deg++; s.B.Deg++;
+        }
+        public int ActiveCount() { int c = 0; foreach (var s in Springs) if (s.Active) c++; return c; }
+    }
+
+    // ------------------------------------------------------------------ flies
+    class Fly
+    {
+        public V2 P, Vel, Goal; public float GoalT, Age; public Spring Sp; public float St, Struggle, StuckT;
+        public bool Wrapped, Taken, Dead, Carried, Ignored; public float Wrap, Eat; public int NetId = -1; public string Kind = "fly";
+    }
+
+    // ------------------------------------------------------------------ spider
+    class Att
+    {
+        public int Type; public V2 P; public IntPtr H; public int Side; public Spring Sp; public float St; public bool Dead; public int Stamp;
+        public V2 Pos() { return Type == 2 ? V2.Lerp(Sp.A.P, Sp.B.P, St) : P; }
+        public bool Valid() { return Type == 1 ? !Dead : (Sp != null && Sp.Active); }
+    }
+    class Leg
+    {
+        public int Pair; public bool Near; public float L1, L2, L3, HipF, RestF;
+        public V2 Foot, From, Hip, Knee, Ankle, Tip; public bool Planted, Stepping; public float T, Twitch;
+        public Att At, Tgt; public bool Lost;
+    }
+    class Waypoint
+    {
+        public V2 P, N = new V2(0, -1); public float H; public IntPtr Hwnd; public int Side; public Node Nd; public Spring Sp; public float St;
+        public bool Drop, Dead; public int Stamp;
+        public V2 Pos()
+        {
+            if (Nd != null) P = Nd.P;
+            else if (Sp != null && Sp.Active) P = V2.Lerp(Sp.A.P, Sp.B.P, St);
+            return P;
+        }
+        public static Waypoint OnNode(Node n) { var w = new Waypoint(); w.Nd = n; w.P = n.P; w.H = 0; return w; }
+    }
+
+    enum SMode { Walk, Fall, Grab }
+
+    partial class Spider
+    {
+        static uint lc0(Leg L, uint col, uint dim, float webMix) { return (L.Near || webMix > 0.5f) ? col : dim; }
+        public Game G; public float S;
+        public V2 Pos, Vel, U = new V2(0, -1); public int Facing = 1; public SMode Mode = SMode.Fall;
+        public List<Waypoint> Route; public int RI; public float RS, Speed = 75; public bool RouteDone = true, RouteFailed, Air;
+        public Waypoint Rest;
+        public float CurH; public V2 Tangent;
+        public Leg[] Legs = new Leg[8];
+        public bool Rope; public V2 RopeP; public IntPtr RopeH; public int RopeSide; public Node RopeNode; public float RopeLen; public int RopeMode;
+        public bool RouteDrop; float settle, unsupported, anchorCheck, payoutExtra, time;
+        public bool Interrupted; public Node LayFrom; public bool HasUp; public V2 UpOverride; public bool HasFocus; public V2 Focus;
+        public V2 GrabTarget; public bool Wiggle;
+
+        public float H0 { get { return 10 * S; } }
+        public V2 F { get { return U.Right() * Facing; } }
+        public V2 Spin { get { return Pos - F * (19 * S); } }
+        public V2 AbdC { get { return Pos - F * (10 * S); } }
+
+        public Spider(Game g, float s, V2 pos) { G = g; Pos = pos; SetScale(s); CurH = H0; }
+
+        public void SetScale(float s)
+        {
+            S = s;
+            float[] hipF = { 6.5f, 5f, 3.5f, 2f }, restF = { 27, 12, -5, -19 };
+            float[,] L = { { 15, 15, 13 }, { 12, 12, 10 }, { 11, 11, 9 }, { 14, 14, 13 } };
+            for (int i = 0; i < 8; i++)
+            {
+                int p = i % 4;
+                var l = new Leg(); l.Pair = p; l.Near = i < 4;
+                l.L1 = L[p, 0] * s; l.L2 = L[p, 1] * s; l.L3 = L[p, 2] * s; l.HipF = hipF[p] * s; l.RestF = restF[p] * s;
+                l.Foot = Pos; l.Tip = Pos; l.Hip = Pos; l.Knee = Pos; l.Ankle = Pos;
+                Legs[i] = l;
+            }
+            if (Rest != null && Rest.Nd == null && Rest.Sp == null) Rest.H = H0;
+        }
+
+        static int Group(int i) { return ((i % 4) + (i < 4 ? 0 : 1)) % 2; }
+
+        public V2 AnchorPos() { return RopeNode != null ? RopeNode.P : RopeP; }
+
+        public Waypoint CurRef() { return (Route != null && !RouteDone && RI < Route.Count) ? Route[RI] : Rest; }
+        public Node CurNode()
+        {
+            var r = CurRef(); if (r == null) return null;
+            if (r.Nd != null) return r.Nd;
+            if (r.Sp != null) return r.Sp.A;
+            return null;
+        }
+
+        public void SetRoute(List<Waypoint> r, float speed, bool air)
+        {
+            if (r == null || r.Count < 2)
+            {
+                if (r != null && r.Count == 1) Rest = r[0];
+                Route = null; RouteDone = true; RouteFailed = r == null; return;
+            }
+            Route = r; RI = 0; RS = 0; RouteDone = false; RouteFailed = false; Speed = speed * S * G.Vigor; Air = air;
+        }
+
+        void TrackWp(Waypoint w, bool moveBody)
+        {
+            if (w == null || w.Stamp == G.FrameNo) return;
+            w.Stamp = G.FrameNo;
+            if (w.Nd != null || w.Sp != null || w.Hwnd == IntPtr.Zero) return;
+            V2 before = w.P;
+            if (!G.World.Track(ref w.P, w.Hwnd, w.Side)) { w.Dead = true; return; }
+            if (moveBody) Pos += w.P - before;
+        }
+        void TrackAtt(Att a)
+        {
+            if (a == null || a.Type != 1 || a.Stamp == G.FrameNo) return;
+            a.Stamp = G.FrameNo;
+            if (!G.World.Track(ref a.P, a.H, a.Side)) a.Dead = true;
+        }
+
+        void TrackAttachments()
+        {
+            if (Mode == SMode.Walk) TrackWp(CurRef(), true);
+            if (Route != null) foreach (var w in Route) TrackWp(w, false);
+            TrackWp(Rest, false);
+            foreach (var l in Legs) { TrackAtt(l.At); TrackAtt(l.Tgt); }
+            if (Rope)
+            {
+                if (RopeNode != null) { if (!RopeNode.Active && !RopeNode.Held && !RopeNode.Pinned) Rope = false; }
+                else if (!G.World.Track(ref RopeP, RopeH, RopeSide)) Rope = false;
+            }
+        }
+
+        public void Update(float dt)
+        {
+            time += dt;
+            TrackAttachments();
+            if (Mode == SMode.Walk) UpdateWalk(dt);
+            else if (Mode == SMode.Fall) UpdateFall(dt);
+            else UpdateGrab(dt);
+            UpdateLegs(dt);
+        }
+
+        void RotateU(V2 target, float rate)
+        {
+            if (target.Len2 < 1e-6f) return;
+            float a = U.Angle, b = target.Angle;
+            a += M.WrapPi(b - a) * Math.Min(1, rate);
+            U = V2.FromAngle(a);
+        }
+
+        float LegLen(Waypoint a, Waypoint b)
+        {
+            float d = V2.Dist(a.Pos(), b.Pos());
+            float ang = Math.Abs(M.WrapPi(b.N.Angle - a.N.Angle));
+            return Math.Max(Math.Max(d, ang * 0.5f * (a.H + b.H)), Math.Max(Math.Abs(a.H - b.H) * 1.2f, 0.01f));
+        }
+
+        void UpdateWalk(float dt)
+        {
+            V2 tp, n; float h; Tangent = new V2(0, 0);
+            bool moving = false;
+            if (!RouteDone && Route != null)
+            {
+                for (int i = RI; i < Route.Count; i++) if (Route[i].Dead) { StartFall(false); Interrupted = true; return; }
+                if (RI >= Route.Count - 1) { RouteDone = true; Rest = Route[Route.Count - 1]; Air = false; }
+            }
+            if (!RouteDone && Route != null)
+            {
+                Waypoint a = Route[RI], b = Route[RI + 1];
+                if (a.Drop) { BeginDrop(a); return; }
+                float len = LegLen(a, b);
+                RS += Speed * dt;
+                while (RS >= len)
+                {
+                    RS -= len; RI++;
+                    if (RI >= Route.Count - 1) { RouteDone = true; Rest = Route[Route.Count - 1]; Air = false; break; }
+                    a = Route[RI]; b = Route[RI + 1]; len = LegLen(a, b);
+                    if (a.Drop) { RS = 0; BeginDrop(a); return; }
+                }
+                if (!RouteDone)
+                {
+                    float t = M.Clamp(RS / len, 0, 1);
+                    V2 pa = a.Pos(), pb = b.Pos();
+                    tp = V2.Lerp(pa, pb, t);
+                    n = V2.Lerp(a.N, b.N, t).Norm(); if (n.Len2 < 0.5f) n = b.N;
+                    h = M.Lerp(a.H, b.H, t);
+                    Tangent = pb - pa; moving = true;
+                    WebWeight(a, b, t, dt);
+                }
+                else { tp = Rest.Pos(); n = Rest.N; h = Rest.H; }
+            }
+            else
+            {
+                if (Rest == null) { StartFall(false); return; }
+                if (Rest.Dead) { StartFall(false); Interrupted = true; return; }
+                tp = Rest.Pos(); n = Rest.N; h = Rest.H;
+                WebWeight(Rest, Rest, 0, dt);
+                // idle fidget
+                if (Rest.Nd == null && !Frozen && M.Chance(dt * 0.12f)) Legs[M.Rng.Next(2) == 0 ? 0 : 4].Twitch = M.R(0.3f, 0.7f);
+            }
+            CurH = h;
+            V2 bob = moving ? U * ((float)Math.Sin(time * 15) * 0.6f * S) : new V2(0, 0);
+            V2 target = tp + n * h + bob;
+            if (Wiggle) target += F * ((float)Math.Sin(time * 25) * 1.5f * S);
+            if (LungeT > 0) { LungeT -= dt; target += F * ((float)Math.Sin(Math.PI * Math.Max(0, LungeT) / 0.28f) * 9 * S); }
+            if (Flinch > 0) { Flinch -= dt; target -= F * (Flinch * 8 * S); }
+            const float K = 480, C = 36;
+            for (int i = 0; i < 3; i++)
+            {
+                float sdt = dt / 3;
+                Vel += ((target - Pos) * K - Vel * C) * sdt;
+                Pos += Vel * sdt;
+            }
+            RotateU(HasUp ? UpOverride : n, dt * 12);
+            if (Tangent.Len2 > 0.01f)
+            {
+                float d = V2.Dot(Tangent.Norm(), U.Right());
+                if (d > 0.3f) Facing = 1; else if (d < -0.3f) Facing = -1;
+            }
+            // support check
+            int sup = 0; foreach (var l in Legs) if (l.Planted || l.Stepping) sup++;
+            bool heldRest = Rest != null && Rest.Nd != null && Rest.Nd.Held;
+            if (sup == 0 && !Air && !heldRest && LayFrom == null) unsupported += dt; else unsupported = 0;
+            if (unsupported > 0.45f) { StartFall(true); Interrupted = true; return; }
+            anchorCheck -= dt;
+            if (anchorCheck <= 0)
+            {
+                anchorCheck = 0.3f;
+                Node nd = CurNode();
+                if (nd != null && !G.Anchored(nd)) { StartFall(false); Interrupted = true; }
+            }
+        }
+
+        void WebWeight(Waypoint a, Waypoint b, float t, float dt)
+        {
+            float w = 500 * S * dt * dt;
+            if (a.Nd != null && !a.Nd.Pinned && !a.Nd.Held) a.Nd.P.Y += w * (1 - t);
+            if (b.Nd != null && b != a && !b.Nd.Pinned && !b.Nd.Held) b.Nd.P.Y += w * t;
+        }
+
+        void BeginDrop(Waypoint a)
+        {
+            Mode = SMode.Fall; Rope = true; RopeMode = 1;
+            RopeNode = a.Nd; RopeP = a.Pos(); RopeH = a.Hwnd; RopeSide = a.Side;
+            RopeLen = V2.Dist(Pos, AnchorPos());
+            RouteDrop = true; Vel = new V2(0, 0); settle = 0;
+        }
+
+        void SetAnchorFrom(Waypoint r)
+        {
+            if (r == null || r.Dead) return;
+            if (r.Nd != null) { RopeNode = r.Nd; }
+            else if (r.Sp != null) { RopeNode = r.Sp.A; }
+            else { RopeNode = null; RopeP = r.Pos(); RopeH = r.Hwnd; RopeSide = r.Side; }
+            Rope = true; RopeLen = V2.Dist(Pos, AnchorPos());
+        }
+
+        public void StartFall(bool rope)
+        {
+            var r = CurRef();
+            Mode = SMode.Fall; settle = 0; RouteDrop = false;
+            if (rope && !Rope) { SetAnchorFrom(r); RopeMode = 3; payoutExtra = M.R(40, 160) * S; }
+            Route = null; RouteDone = true; Air = false; LayFrom = null;
+        }
+
+        public void StartGrab()
+        {
+            Interrupted = true;
+            if (Mode == SMode.Walk) { SetAnchorFrom(CurRef()); }
+            Mode = SMode.Grab; RouteDrop = false; Route = null; RouteDone = true; Air = false; LayFrom = null;
+            if (Rope) RopeMode = 3;
+            foreach (var l in Legs) { l.Planted = false; l.Stepping = false; }
+        }
+
+        public void Release(V2 vel)
+        {
+            Mode = SMode.Fall;
+            if (vel.Len > 2200) vel = vel.Norm() * 2200;
+            Vel = vel; settle = 0;
+            if (Rope) RopeMode = 0;
+        }
+
+        void UpdateGrab(float dt)
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                float sdt = dt / 3;
+                Vel += ((GrabTarget - Pos) * 900 - Vel * 50) * sdt;
+                Pos += Vel * sdt;
+            }
+            if (Rope) { float L = V2.Dist(Pos, AnchorPos()); if (L > RopeLen) RopeLen = L; }
+            Orient(dt);
+            CurH = M.Lerp(CurH, H0, dt * 4);
+        }
+
+        void Orient(float dt)
+        {
+            if (Rope)
+            {
+                V2 dir = (Pos - AnchorPos()).Norm();
+                if (dir.Len2 > 0.5f) { V2 v = dir * Facing; RotateU(new V2(v.Y, -v.X), dt * 6); }
+            }
+            else RotateU(new V2(0, -1), dt * 3);
+        }
+
+        void UpdateFall(float dt)
+        {
+            const int sub = 4;
+            for (int i = 0; i < sub; i++)
+            {
+                float sdt = dt / sub;
+                Vel.Y += 1500 * sdt;
+                Vel *= (1 - 0.8f * sdt);
+                V2 prev = Pos;
+                Pos += Vel * sdt;
+                if (Rope && RopeMode != 3) RopeConstrain();
+                Seg hit; V2 q;
+                if (CheckLand(prev, out hit, out q)) { Land(hit, q); return; }
+            }
+            V2 cl = G.World.ClampToMon(Pos);
+            if (V2.Dist(cl, Pos) > 0.01f) { Pos = cl; Vel *= 0.3f; }
+            if (Rope)
+            {
+                float L = V2.Dist(Pos, AnchorPos());
+                switch (RopeMode)
+                {
+                    case 1: RopeLen += 110 * S * dt; break;
+                    case 2:
+                        RopeLen -= 70 * S * dt;
+                        if (RopeLen < 8 * S) { Reattach(); return; }
+                        break;
+                    case 0:
+                        settle += Vel.Len < 35 * S ? dt : -dt * 0.5f;
+                        if (Limp) settle = 0;
+                        if (settle > 0.7f) { RopeMode = ForceDescend || M.Chance(0.6f) ? 1 : 2; settle = 0; }
+                        break;
+                    case 3:
+                        if (L > RopeLen) { payoutExtra -= L - RopeLen; RopeLen = L; }
+                        if (payoutExtra <= 0) { RopeMode = 0; settle = 0; }
+                        break;
+                }
+                if (RopeMode != 1 && RopeMode != 3 && L > RopeLen + 2) RopeConstrain();
+            }
+            Orient(dt);
+            CurH = M.Lerp(CurH, H0, dt * 4);
+        }
+
+        void RopeConstrain()
+        {
+            V2 A = AnchorPos(); V2 d = Pos - A; float L = d.Len;
+            if (L > RopeLen && L > 0.001f)
+            {
+                V2 nrm = d / L; float ex = L - RopeLen;
+                if (RopeNode != null && !RopeNode.Pinned && !RopeNode.Held) { Pos -= nrm * (ex * 0.75f); RopeNode.P += nrm * (ex * 0.25f); }
+                else Pos -= nrm * ex;
+                float vr = V2.Dot(Vel, nrm); if (vr > 0) Vel -= nrm * vr;
+            }
+        }
+
+        bool CheckLand(V2 prev, out Seg hit, out V2 q)
+        {
+            hit = null; q = new V2(0, 0);
+            float hl = H0 * 0.9f;
+            foreach (var s in G.World.Segs)
+            {
+                float dPrev = s.Off(prev), d = s.Off(Pos);
+                bool cross = dPrev >= hl && d < hl;
+                bool near = d < hl && d > 0 && dPrev > -0.5f && V2.Dot(Vel, s.N) < 0;
+                if (!cross && !near) continue;
+                float al = s.Along(Pos);
+                if (al < s.A - 2 || al > s.B + 2) continue;
+                hit = s; q = s.At(M.Clamp(al, s.A, s.B));
+                return true;
+            }
+            return false;
+        }
+
+        void Land(Seg s, V2 q)
+        {
+            Mode = SMode.Walk; Vel *= 0.3f; ForceDescend = false;
+            var wp = new Waypoint(); wp.P = q; wp.N = s.N; wp.H = H0; wp.Hwnd = s.Hwnd; wp.Side = s.Side; wp.Stamp = G.FrameNo;
+            if (Rope && RopeLen > 25 * S) G.MakeDragline(this, q, s);
+            Rope = false;
+            unsupported = 0;
+            if (RouteDrop && Route != null)
+            {
+                RouteDrop = false;
+                int ni = RI + 1;
+                if (ni < Route.Count && Route[ni].Hwnd == s.Hwnd && Route[ni].Side == s.Side && V2.Dist(Route[ni].Pos(), q) < 40 * S)
+                {
+                    Route[ni].P = q; RI = ni; RS = 0;
+                    if (RI >= Route.Count - 1) { RouteDone = true; Rest = Route[Route.Count - 1]; }
+                    return;
+                }
+                RouteFailed = true; RouteDone = true; Route = null; Rest = wp; return;
+            }
+            RouteDrop = false;
+            Route = null; RouteDone = true; Rest = wp;
+        }
+
+        void Reattach()
+        {
+            Mode = SMode.Walk; Rope = false; Route = null; RouteDone = true; RouteDrop = false;
+            if (RopeNode != null) Rest = Waypoint.OnNode(RopeNode);
+            else { var w = new Waypoint(); w.P = RopeP; w.N = World.SideN(RopeSide); w.H = H0; w.Hwnd = RopeH; w.Side = RopeSide; w.Stamp = G.FrameNo; Rest = w; }
+            unsupported = 0;
+        }
+
+        void UpdateLegs(float dt)
+        {
+            V2 F = this.F;
+            float webMix = M.Clamp(1 - CurH / H0, 0, 1);
+            bool canStep = Mode == SMode.Walk && !Limp;
+            int stepping = 0; bool g0 = false, g1 = false;
+            for (int i = 0; i < 8; i++) if (Legs[i].Stepping) { stepping++; if (Group(i) == 0) g0 = true; else g1 = true; }
+            if (HitFlash > 0) HitFlash -= dt;
+            for (int i = 0; i < 8; i++)
+            {
+                Leg L = Legs[i]; int side = L.Near ? -1 : 1;
+                if (L.Lost) { L.Planted = false; L.Stepping = false; L.Hip = Pos + F * L.HipF; L.Knee = L.Ankle = L.Tip = L.Foot = L.Hip + F * (2 * S) - U * (2 * S); continue; }
+                L.Hip = Pos + F * L.HipF + U * ((L.Near ? 0.5f : 1.5f) * S);
+                float fx = L.RestF + (L.Near ? 0 : 3 * S);
+                float uy = M.Lerp(-CurH, side * 15 * S, webMix);
+                fx *= M.Lerp(1, 0.9f, webMix);
+                V2 T = Pos + F * fx + U * uy + Vel * 0.06f;
+                float reach = L.L1 + L.L2 + L.L3 * 0.85f;
+
+                if (L.Planted) { if (!L.At.Valid()) L.Planted = false; else L.Foot = L.At.Pos(); }
+                if (L.Stepping)
+                {
+                    if (!L.Tgt.Valid()) L.Stepping = false;
+                    else
+                    {
+                        L.T += dt / 0.11f;
+                        V2 to = L.Tgt.Pos(); float e = M.Smooth(L.T);
+                        L.Foot = V2.Lerp(L.From, to, e) + U * ((float)Math.Sin(Math.PI * Math.Min(1, L.T)) * 5 * S);
+                        if (L.T >= 1) { L.Stepping = false; L.Planted = true; L.At = L.Tgt; L.Foot = to; }
+                    }
+                }
+                bool raised = (Display && L.Pair <= 1 || LungeT > 0 && L.Pair == 0) && Mode == SMode.Walk && !Limp;
+                bool focusLeg = (HasFocus && L.Pair == 0 || raised) && Mode == SMode.Walk && !Limp;
+                if (focusLeg || (L.Twitch > 0 && Mode == SMode.Walk))
+                {
+                    L.Planted = false; L.Stepping = false;
+                    V2 ft;
+                    if (raised) ft = L.Hip + F * ((L.Pair == 0 ? 13 : 9) * S) + U * ((L.Pair == 0 ? 15 : 8) * S) + F * ((float)Math.Sin(time * 9 + i) * 2 * S);
+                    else if (focusLeg) ft = Focus + F * (side * 2 * S) + U.Right() * ((float)Math.Sin(time * 22 + i) * 3 * S);
+                    else { ft = L.Hip + F * (12 * S) + U * (8 * S) + U * ((float)Math.Sin(time * 30) * 2 * S); L.Twitch -= dt; }
+                    V2 hd = ft - L.Hip; if (hd.Len > reach) ft = L.Hip + hd.Norm() * reach;
+                    L.Foot = V2.Lerp(L.Foot, ft, Math.Min(1, dt * 14));
+                }
+                else if (!L.Stepping && canStep)
+                {
+                    float dFoot = L.Planted ? V2.Dist(L.Foot, T) : 999;
+                    float dHip = V2.Dist(L.Foot, L.Hip);
+                    bool need = !L.Planted || dFoot > 14 * S || dHip > reach * 0.97f;
+                    bool urgent = L.Planted && dHip > reach;
+                    int g = Group(i);
+                    bool otherBusy = g == 0 ? g1 : g0;
+                    if (need && stepping < 4 && (!otherBusy || urgent || !L.Planted))
+                    {
+                        Att a;
+                        if (G.FindSupport(T, L.Hip, reach, Pos, out a))
+                        {
+                            L.Stepping = true; L.T = 0; L.From = L.Foot; L.Tgt = a; a.Stamp = G.FrameNo; L.Planted = false;
+                            stepping++; if (g == 0) g0 = true; else g1 = true;
+                        }
+                        else if (urgent) L.Planted = false;
+                    }
+                }
+                if (!L.Planted && !L.Stepping && !focusLeg && !(L.Twitch > 0 && Mode == SMode.Walk))
+                {
+                    float flail = Limp ? 0.03f : Mode == SMode.Grab ? 1f : (Mode == SMode.Fall ? 0.5f : 0.15f);
+                    V2 dT = L.Hip + (T - L.Hip) * (Mode == SMode.Walk ? 0.75f : 0.6f);
+                    if (Limp) { L.Planted = false; dT = L.Hip + (Pos - L.Hip) * 0.15f + F * (L.RestF * 0.25f) - U * (6 * S); }
+                    dT += U.Right() * ((float)Math.Sin(time * 17 + i * 1.7f) * 3.5f * S * flail) + U * ((float)Math.Cos(time * 13 + i * 2.3f) * 3 * S * flail);
+                    L.Foot = V2.Lerp(L.Foot, dT, Math.Min(1, dt * 10));
+                }
+                SolveIK(L, webMix, side);
+            }
+        }
+
+        void SolveIK(Leg L, float webMix, int side)
+        {
+            V2 F = this.F;
+            V2 hip = L.Hip, foot = L.Foot;
+            V2 toHip = (hip - foot).Norm(); if (toHip.Len2 < 0.5f) toHip = U;
+            V2 tdir = V2.Lerp(toHip * 0.45f + U, toHip, webMix).Norm(); if (tdir.Len2 < 0.5f) tdir = toHip;
+            V2 ankle = foot + tdir * L.L3;
+            V2 d = ankle - hip; float D = d.Len;
+            float maxD = L.L1 + L.L2 - 0.05f, minD = Math.Abs(L.L1 - L.L2) + 0.5f;
+            V2 dir = D > 1e-4f ? d / D : F;
+            if (D > maxD) { D = maxD; ankle = hip + dir * D; }
+            if (D < minD) { D = minD; ankle = hip + dir * D; }
+            float ca = (L.L1 * L.L1 + D * D - L.L2 * L.L2) / (2 * L.L1 * D);
+            float ang = (float)Math.Acos(M.Clamp(ca, -1, 1));
+            V2 k1 = hip + dir.Rot(ang) * L.L1, k2 = hip + dir.Rot(-ang) * L.L1;
+            float sgnF = L.RestF >= 0 ? 1 : -1;
+            V2 pref = U * (1 - webMix) + (F * (sgnF * 0.5f) + U * side) * webMix;
+            L.Knee = V2.Dot(k1 - hip, pref) >= V2.Dot(k2 - hip, pref) ? k1 : k2;
+            L.Ankle = ankle;
+            float ta = V2.Dist(ankle, foot);
+            L.Tip = ta > L.L3 + 0.5f ? ankle + (foot - ankle).Norm() * L.L3 : foot;
+        }
+
+        public void Draw(Canvas c, uint col, uint dim, uint halo, uint silk, uint silkHalo)
+        {
+            V2 F = this.F;
+            float webMix = M.Clamp(1 - CurH / H0, 0, 1);
+            if (Rope) c.Line(AnchorPos(), Spin, silk, silkHalo);
+            if (LayFrom != null) c.Line(LayFrom.P, Spin, silk, silkHalo);
+            for (int pass = 0; pass < 2; pass++)
+                for (int i = 0; i < 8; i++)
+                {
+                    Leg L = Legs[i];
+                    if ((pass == 0) != !L.Near) continue;
+                    if (L.Lost) { c.Line(L.Hip, L.Hip + F * (2 * S) - U * (2 * S), lc0(L, col, dim, webMix), halo); continue; }
+                    uint lc = (L.Near || webMix > 0.5f) ? col : dim;
+                    c.Line(L.Hip, L.Knee, lc, halo);
+                    c.Line(L.Knee, L.Ankle, lc, halo);
+                    c.Line(L.Ankle, L.Tip, lc, halo);
+                }
+            float s = S;
+            c.Ellipse(Pos + F * (4 * s), F, U, 5 * s, 4 * s, 12, col, halo);
+            c.Ellipse(AbdC, F, U, 9.5f * s, 7 * s, 18, col, halo);
+            // dorsal pattern
+            V2 ab = AbdC;
+            c.Line(ab + F * (5 * s), ab - F * (6 * s), dim, 0);
+            c.Line(ab + F * (1 * s) + U * (3 * s), ab - F * (1.5f * s), dim, 0);
+            c.Line(ab + F * (1 * s) - U * (3 * s), ab - F * (1.5f * s), dim, 0);
+            // eyes, fangs, palps
+            c.Dot(Pos + F * (7.6f * s) + U * (1.4f * s), col, 0);
+            c.Dot(Pos + F * (7.6f * s) - U * (1.4f * s), col, 0);
+            c.Line(Pos + F * (8.6f * s) - U * (0.5f * s), Pos + F * (10.6f * s) - U * (2f * s), col, halo);
+            float pw = (float)Math.Sin(time * 3) * 0.8f * s;
+            V2 pb = Pos + F * (8 * s);
+            V2 pm = pb + F * (3 * s) + U * (1.5f * s + pw);
+            V2 pt = pm + F * (2.5f * s) - U * (2.5f * s);
+            c.Line(pb, pm, col, halo); c.Line(pm, pt, col, halo);
+            c.Line(Spin, Spin + F * (1.5f * s), col, halo);
+        }
+
+        public bool HitTest(V2 p) { return V2.Dist(p, Pos + F * (4 * S)) < 9 * S || V2.Dist(p, AbdC) < 11 * S; }
+    }
+
+    // ------------------------------------------------------------------ navigation over edges + silk
+    class NavNode
+    {
+        public V2 P, N; public float H; public IntPtr Hwnd; public int Side; public Node Nd;
+        public List<NavEdge> E = new List<NavEdge>();
+        public float D; public NavNode From; public int FromType; public bool Done;
+    }
+    struct NavEdge { public NavNode To; public float Cost; public int Type; }
+
+    class Nav
+    {
+        public List<NavNode> All = new List<NavNode>();
+        public Dictionary<Node, NavNode> WebMap = new Dictionary<Node, NavNode>();
+        List<Seg> segs; float[][] keys; NavNode[][] nodes;
+        struct L4 { public int I; public float SI; public int J; public float SJ; public int Type; }
+
+        static void Link(NavNode a, NavNode b, float c, int type, bool both)
+        {
+            var e = new NavEdge(); e.To = b; e.Cost = c; e.Type = type; a.E.Add(e);
+            if (both) { var f = new NavEdge(); f.To = a; f.Cost = c; f.Type = type; b.E.Add(f); }
+        }
+
+        public NavNode At(int si, float s)
+        {
+            var k = keys[si]; int best = 0; float bd = float.MaxValue;
+            int lo = 0, hi = k.Length - 1;
+            while (lo < hi) { int mid = (lo + hi) / 2; if (k[mid] < s) lo = mid + 1; else hi = mid; }
+            for (int q = Math.Max(0, lo - 1); q <= Math.Min(k.Length - 1, lo + 1); q++) { float d = Math.Abs(k[q] - s); if (d < bd) { bd = d; best = q; } }
+            return nodes[si][best];
+        }
+
+        public Nav(World w, List<Web> webs, float h0, List<KeyValuePair<int, float>> extra)
+        {
+            segs = w.Segs; int n = segs.Count;
+            var pts = new List<List<float>>();
+            for (int i = 0; i < n; i++) { var l = new List<float>(); l.Add(segs[i].A); l.Add(segs[i].B); pts.Add(l); }
+            var links = new List<L4>();
+            for (int i = 0; i < n; i++)
+            {
+                Seg si = segs[i];
+                for (int e = 0; e < 2; e++)
+                {
+                    float se = e == 0 ? si.A : si.B; V2 E = si.At(se);
+                    for (int j = 0; j < n; j++)
+                    {
+                        if (j == i) continue; Seg sj = segs[j];
+                        if (sj.Hz == si.Hz)
+                        {
+                            if (sj.C != si.C || sj.N.X != si.N.X || sj.N.Y != si.N.Y) continue;
+                            float other;
+                            if (Math.Abs(sj.A - se) <= 1.5f) other = sj.A; else if (Math.Abs(sj.B - se) <= 1.5f) other = sj.B; else continue;
+                            var lk = new L4(); lk.I = i; lk.SI = se; lk.J = j; lk.SJ = other; lk.Type = 0; links.Add(lk);
+                            continue;
+                        }
+                        float off = sj.Hz ? E.Y - sj.C : E.X - sj.C; if (Math.Abs(off) > 1.5f) continue;
+                        float al = sj.Along(E); if (al < sj.A - 1.5f || al > sj.B + 1.5f) continue;
+                        float sc = M.Clamp(al, sj.A, sj.B); pts[j].Add(sc);
+                        var lc = new L4(); lc.I = i; lc.SI = se; lc.J = j; lc.SJ = sc; lc.Type = 1; links.Add(lc);
+                    }
+                }
+                if (si.Hz && si.N.Y > 0.5f)
+                {
+                    var xs = new List<float>();
+                    if (si.Len < 40) xs.Add((si.A + si.B) * 0.5f);
+                    else { for (float x = si.A + 15; x <= si.B - 15; x += 90) xs.Add(x); xs.Add(si.B - 15); }
+                    foreach (float x in xs)
+                    {
+                        int best = -1; int by = int.MaxValue;
+                        for (int j = 0; j < n; j++)
+                        {
+                            Seg sj = segs[j];
+                            if (!sj.Hz || sj.N.Y > -0.5f || x < sj.A || x > sj.B || sj.C <= si.C + 25) continue;
+                            if (sj.C < by) { by = sj.C; best = j; }
+                        }
+                        if (best >= 0)
+                        {
+                            pts[i].Add(x); pts[best].Add(x);
+                            var ld = new L4(); ld.I = i; ld.SI = x; ld.J = best; ld.SJ = x; ld.Type = 2; links.Add(ld);
+                        }
+                    }
+                }
+            }
+            var anchors = new List<L4>(); var anchorNodes = new List<Node>();
+            foreach (var web in webs)
+                foreach (var nd in web.Nodes)
+                {
+                    if (!nd.Pinned) continue;
+                    if (!nd.Active && !web.Building) continue;
+                    for (int j = 0; j < n; j++)
+                        if (segs[j].Same(nd.Hwnd, nd.Side, nd.P))
+                        {
+                            float s = M.Clamp(segs[j].Along(nd.P), segs[j].A, segs[j].B); pts[j].Add(s);
+                            var la = new L4(); la.J = j; la.SJ = s; anchors.Add(la); anchorNodes.Add(nd); break;
+                        }
+                }
+            if (extra != null) foreach (var kv in extra) pts[kv.Key].Add(kv.Value);
+
+            keys = new float[n][]; nodes = new NavNode[n][];
+            for (int i = 0; i < n; i++)
+            {
+                var l = pts[i]; l.Sort();
+                var k = new List<float>();
+                foreach (float v in l) if (k.Count == 0 || v - k[k.Count - 1] > 0.75f) k.Add(v);
+                keys[i] = k.ToArray(); nodes[i] = new NavNode[k.Count];
+                Seg s = segs[i];
+                for (int q = 0; q < k.Count; q++)
+                {
+                    var nn = new NavNode(); nn.P = s.At(k[q]); nn.N = s.N; nn.H = h0; nn.Hwnd = s.Hwnd; nn.Side = s.Side;
+                    nodes[i][q] = nn; All.Add(nn);
+                    if (q > 0) Link(nodes[i][q - 1], nn, k[q] - k[q - 1], 0, true);
+                }
+            }
+            foreach (var L in links)
+            {
+                var a = At(L.I, L.SI); var b = At(L.J, L.SJ);
+                if (L.Type == 2) Link(a, b, (b.P.Y - a.P.Y) * 0.5f + 40, 2, false);
+                else Link(a, b, L.Type == 1 ? 12 : 1, L.Type, true);
+            }
+            foreach (var web in webs)
+                foreach (var nd in web.Nodes)
+                    if (nd.Active || (nd.Pinned && web.Building) || nd.Held)
+                    {
+                        var nn = new NavNode(); nn.P = nd.P; nn.N = new V2(0, -1); nn.H = 0; nn.Nd = nd;
+                        WebMap[nd] = nn; All.Add(nn);
+                    }
+            foreach (var web in webs)
+                foreach (var sp in web.Springs)
+                    if (sp.Active)
+                    {
+                        NavNode a, b;
+                        if (WebMap.TryGetValue(sp.A, out a) && WebMap.TryGetValue(sp.B, out b)) Link(a, b, V2.Dist(a.P, b.P) * 1.3f + 0.5f, 3, true);
+                    }
+            for (int q = 0; q < anchors.Count; q++)
+            {
+                NavNode wn;
+                if (WebMap.TryGetValue(anchorNodes[q], out wn)) Link(wn, At(anchors[q].J, anchors[q].SJ), 4, 4, true);
+            }
+        }
+
+        public List<NavNode> Path(NavNode s, NavNode g)
+        {
+            foreach (var a in All) { a.D = float.MaxValue; a.Done = false; a.From = null; a.FromType = -1; }
+            s.D = 0;
+            // binary heap dijkstra
+            var heap = new List<KeyValuePair<float, NavNode>>();
+            HPush(heap, 0, s);
+            while (heap.Count > 0)
+            {
+                var top = HPop(heap); var u = top.Value;
+                if (u.Done) continue; u.Done = true;
+                if (u == g) break;
+                foreach (var e in u.E)
+                {
+                    float nd = u.D + e.Cost;
+                    if (nd < e.To.D) { e.To.D = nd; e.To.From = u; e.To.FromType = e.Type; HPush(heap, nd, e.To); }
+                }
+            }
+            if (!g.Done) return null;
+            var path = new List<NavNode>();
+            for (var c = g; c != null; c = c.From) path.Add(c);
+            path.Reverse();
+            return path;
+        }
+        static void HPush(List<KeyValuePair<float, NavNode>> h, float k, NavNode v)
+        {
+            h.Add(new KeyValuePair<float, NavNode>(k, v)); int i = h.Count - 1;
+            while (i > 0) { int p = (i - 1) / 2; if (h[p].Key <= h[i].Key) break; var t = h[p]; h[p] = h[i]; h[i] = t; i = p; }
+        }
+        static KeyValuePair<float, NavNode> HPop(List<KeyValuePair<float, NavNode>> h)
+        {
+            var r = h[0]; h[0] = h[h.Count - 1]; h.RemoveAt(h.Count - 1);
+            int i = 0;
+            while (true)
+            {
+                int l = 2 * i + 1, rr = l + 1, m = i;
+                if (l < h.Count && h[l].Key < h[m].Key) m = l;
+                if (rr < h.Count && h[rr].Key < h[m].Key) m = rr;
+                if (m == i) break;
+                var t = h[m]; h[m] = h[i]; h[i] = t; i = m;
+            }
+            return r;
+        }
+    }
+
+    // ------------------------------------------------------------------ behaviour (coroutines)
+    partial class Brain
+    {
+        Game g; Spider sp;
+        Stack<IEnumerator> stack = new Stack<IEnumerator>();
+        bool waiting = true, goOk;
+        public Web MyWeb, BuildingWeb;
+        public bool ForceBuild; public string State = "init";
+
+        public Brain(Game game, Spider s) { g = game; sp = s; }
+
+        public void Restart() { Cleanup(); stack.Clear(); waiting = true; }
+
+        void Cleanup()
+        {
+            if (BuildingWeb != null) Abort(BuildingWeb);
+            sp.LayFrom = null; sp.HasUp = false; sp.HasFocus = false; sp.Wiggle = false; sp.Air = false; sp.Display = false; sp.Frozen = false; g.Trespassing = null;
+            g.CastA = null; Prio = 0; Mood = "calm";
+            foreach (var f in g.Flies)
+            {
+                if (f.Taken && f.NetId >= 0 && !f.Dead) g.Send(new Dictionary<string, object> { { "type", "release_fly" }, { "fly", f.NetId } });
+                if (f.Carried) f.Dead = true;
+                if (!f.Wrapped) f.Taken = false;
+            }
+        }
+
+        public void Update(float dt)
+        {
+            if (g.Ko) { if (stack.Count > 0) { Cleanup(); stack.Clear(); } waiting = true; sp.Interrupted = false; return; }
+            if (sp.Interrupted) { sp.Interrupted = false; Cleanup(); stack.Clear(); waiting = true; }
+            Loom(dt);   // checked every frame: a fast swipe can come and go between two Mind ticks
+            if (!waiting || (sp.Mode == SMode.Walk && sp.RouteDone)) Mind(dt);
+            if (waiting)
+            {
+                if (sp.Mode == SMode.Walk && sp.RouteDone) { waiting = false; stack.Clear(); stack.Push(Life()); }
+                else return;
+            }
+            int guard = 0;
+            while (stack.Count > 0 && guard++ < 64)
+            {
+                var top = stack.Peek();
+                if (!top.MoveNext()) { stack.Pop(); continue; }
+                var sub = top.Current as IEnumerator;
+                if (sub != null) { stack.Push(sub); continue; }
+                break;
+            }
+            if (stack.Count == 0) stack.Push(Life());
+        }
+
+        IEnumerator Wait(float s) { float t = 0; while (t < s) { t += g.Dt; yield return null; } }
+
+        IEnumerator GoNode(Node n, float speed)
+        {
+            goOk = false;
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                var route = g.Plan(sp, n, IntPtr.Zero, 0, new V2(0, 0));
+                if (route == null) yield break;
+                sp.SetRoute(route, speed, false);
+                while (!sp.RouteDone) { if (sp.Interrupted) yield break; yield return null; }
+                if (sp.Interrupted) yield break;
+                if (!sp.RouteFailed) { goOk = true; yield break; }
+                yield return null;
+            }
+        }
+
+        IEnumerator GoSurf(Seg s, float along, float speed)
+        {
+            goOk = false;
+            var route = g.Plan(sp, null, s.Hwnd, s.Side, s.At(along));
+            if (route == null) yield break;
+            sp.SetRoute(route, speed, false);
+            while (!sp.RouteDone) { if (sp.Interrupted) yield break; yield return null; }
+            goOk = !sp.RouteFailed && !sp.Interrupted;
+        }
+
+        IEnumerator Straight(List<Waypoint> wps, float speed)
+        {
+            g.FixWebNormals(wps);
+            sp.SetRoute(wps, speed, true);
+            while (!sp.RouteDone) { if (sp.Interrupted) yield break; yield return null; }
+            sp.Air = false;
+        }
+
+        List<Waypoint> Two(Waypoint a, Waypoint b) { var l = new List<Waypoint>(); l.Add(a); l.Add(b); return l; }
+
+        public bool Usable(Web w)
+        {
+            return w != null && w.Hub != null && w.Hub.Active && w.Hub.Deg >= 3 && g.Webs.Contains(w) && g.Anchored(w.Hub);
+        }
+
+        void Abort(Web w)
+        {
+            if (g.Debug) M.Log("ABORT state=" + State + " damaged=" + w.Damaged + " goOk=" + goOk + " interrupted=" + sp.Interrupted);
+            w.Building = false;
+            if (w.Hub != null) w.Hub.Held = false;
+            sp.LayFrom = null; g.CastA = null;
+            if (BuildingWeb == w) BuildingWeb = null;
+            if (Usable(w)) MyWeb = w;
+        }
+
+        IEnumerator Life()
+        {
+            yield return Wait(M.R(0.6f, 1.6f));
+            int wanders = 0;
+            while (true)
+            {
+                yield return null;
+                if (ForceBuild)
+                {
+                    ForceBuild = false;
+                    var fw = g.FindSite(sp);
+                    if (fw != null) { yield return Build(fw); continue; }
+                }
+                if (g.Online && (g.Energy < 70 || g.PilferTest) && M.Chance(g.PilferTest ? 1f : 0.5f))
+                {
+                    ForeignWeb pw; var pt = PilferTarget(out pw);
+                    if (pt != null) { g.PilferTest = false; yield return Pilfer(pw, pt); continue; }
+                }
+                if (g.Online && g.Energy < 60 && g.Time > scoutCd && M.Chance(0.5f))
+                {
+                    var sw = ScoutTarget();
+                    if (sw != null) { yield return Scout(sw); continue; }
+                }
+                if (g.Online && raidCd <= 0)
+                {
+                    raidCd = M.R(60, 120);
+                    var target = PickRaidTarget();
+                    if (target != null) { raidCd = M.R(150, 320); yield return Raid(target); continue; }
+                }
+                if (MyWeb != null && Usable(MyWeb))
+                {
+                    string why = RenewReason(MyWeb);
+                    if (why != null) { M.Log("WEB " + why); yield return TakeDown(MyWeb); continue; }
+                    yield return HubLife();
+                    if (MyWeb != null && g.Light > 0.7f && M.Chance(0.6f)) { yield return DayRest(); continue; }
+                    if (MyWeb != null && M.Chance(0.5f)) yield return Wander();
+                    continue;
+                }
+                if (MyWeb != null) { g.Dissolve(MyWeb); MyWeb = null; }
+                if (wanders >= 1 || M.Chance(g.Light > 0.7f ? 0.35f : 0.85f))
+                {
+                    var w = g.FindSite(sp);
+                    if (w != null) { wanders = 0; yield return Build(w); continue; }
+                }
+                wanders++;
+                yield return Wander();
+            }
+        }
+
+        IEnumerator Wander()
+        {
+            State = "wander";
+            var segs = g.World.Segs;
+            var cand = new List<Seg>();
+            float r = M.R(0, 1);
+            foreach (var s in segs)
+            {
+                if (s.Len < 50) continue;
+                if (g.NearRivalGround(s.At((s.A + s.B) / 2)) && Prio == 0 && M.Chance(0.85f)) continue;
+                if (r < 0.45f) { if (s.Hwnd != IntPtr.Zero && s.Side == 0) cand.Add(s); }
+                else if (r < 0.7f) { if (s.Side == 11 || s.Side == 0) cand.Add(s); }
+                else cand.Add(s);
+            }
+            if (cand.Count == 0) foreach (var s in segs) if (s.Len >= 30) cand.Add(s);
+            if (cand.Count > 0)
+            {
+                var s = cand[M.Rng.Next(cand.Count)];
+                yield return GoSurf(s, M.R(s.A + 15, s.B - 15), 75);
+            }
+            yield return Wait(M.R(3, 9));
+        }
+
+        IEnumerator Cast(Node a, Node b)
+        {
+            g.CastA = a; g.CastB = b;
+            float dur = V2.Dist(a.P, b.P) / 260f + 0.5f, t = 0;
+            while (t < dur)
+            {
+                if (sp.Interrupted) { g.CastA = null; yield break; }
+                g.CastT = t / dur; t += g.Dt; yield return null;
+            }
+            g.CastA = null;
+        }
+
+        void ActivateChain(Web w, List<Spring> ch, Node a, Node b, float tension)
+        {
+            foreach (var s in ch)
+            {
+                foreach (var nd in new Node[] { s.A, s.B })
+                    if (!nd.Active && !nd.Pinned && !nd.Held) { nd.P = V2.Lerp(a.P, b.P, nd.U); nd.PP = nd.P; }
+            }
+            foreach (var s in ch) w.Activate(s, tension);
+        }
+
+        IEnumerator Build(Web w)
+        {
+            State = "build-goto";
+            g.AddWeb(w);
+            BuildingWeb = w; w.Building = true;
+            if (g.Debug)
+            {
+                var sb = new StringBuilder("BUILD verts:");
+                foreach (var v in w.Verts) sb.Append(" (" + v.P.X + "," + v.P.Y + " h" + v.Hwnd + " s" + v.Side + ")");
+                sb.Append(" hub " + w.Hub.P.X + "," + w.Hub.P.Y + " radials " + w.RadEnd.Count + " spiral " + w.Spiral.Count);
+                M.Log(sb.ToString());
+                foreach (var x in g.World.Wins) M.Log("  win " + x.H + " " + x.Cls + " " + x.R.L + "," + x.R.T + "," + x.R.R + "," + x.R.B);
+                foreach (var x in g.World.Segs) M.Log("  seg h" + x.Hwnd + " s" + x.Side + " c" + x.C + " [" + x.A + "," + x.B + "]");
+            }
+            int m = w.Verts.Count;
+            yield return GoNode(w.Verts[0], 95);
+            if (!goOk) { Abort(w); yield break; }
+            // frame
+            State = "build-frame";
+            for (int j = 0; j < m; j++)
+            {
+                if (!w.Verts[0].Pinned && !w.Verts[0].Active) { Abort(w); yield break; }
+                Node a = w.Verts[j], b = w.Verts[(j + 1) % m];
+                if (!w.SurfEdge[j])
+                {
+                    yield return Cast(a, b);
+                    if (sp.Interrupted) yield break;
+                    ActivateChain(w, w.Frame[j], a, b, 0.96f);
+                }
+                if (j < m - 1)
+                {
+                    yield return GoNode(b, 85);
+                    if (!goOk) { Abort(w); yield break; }
+                }
+            }
+            // radials
+            State = "build-radials";
+            w.Hub.Held = true; w.Hub.HoldP = w.Hub.P;
+            int nR = w.RadEnd.Count, k0 = 0; float bd = float.MaxValue;
+            for (int q = 0; q < nR; q++) { float d = V2.Dist(sp.Pos, w.RadEnd[q].P); if (d < bd) { bd = d; k0 = q; } }
+            // proto-hub: lay a single line R[k0] -> hub -> R[opposite] so the centre always hangs on silk
+            int kOpp = -1; float bo = 2;
+            V2 d0 = (w.RadEnd[k0].P - w.Hub.P).Norm();
+            for (int q = 0; q < nR; q++) { float c = V2.Dot(d0, (w.RadEnd[q].P - w.Hub.P).Norm()); if (q != k0 && c < bo) { bo = c; kOpp = q; } }
+            var laid = new bool[nR];
+            if (kOpp >= 0)
+            {
+                yield return GoNode(w.RadEnd[k0], 85);
+                if (!goOk) { Abort(w); yield break; }
+                sp.LayFrom = w.RadEnd[k0];
+                var line = new List<Waypoint>(); line.Add(Waypoint.OnNode(w.RadEnd[k0])); line.Add(Waypoint.OnNode(w.Hub)); line.Add(Waypoint.OnNode(w.RadEnd[kOpp]));
+                g.FixWebNormals(line);
+                sp.SetRoute(line, 70, true);
+                bool firstDone = false;
+                while (!sp.RouteDone)
+                {
+                    if (sp.Interrupted) yield break;
+                    if (!firstDone && sp.RI >= 1) { firstDone = true; ActivateChain(w, w.Radials[k0], w.Hub, w.RadEnd[k0], 0.95f); sp.LayFrom = w.Hub; }
+                    yield return null;
+                }
+                sp.Air = false; sp.LayFrom = null;
+                if (!firstDone) ActivateChain(w, w.Radials[k0], w.Hub, w.RadEnd[k0], 0.95f);
+                ActivateChain(w, w.Radials[kOpp], w.Hub, w.RadEnd[kOpp], 0.95f);
+                laid[k0] = true; laid[kOpp] = true; k0 = kOpp;
+            }
+            for (int kk = 0; kk < nR; kk++)
+            {
+                int k = (k0 + kk) % nR;
+                if (laid[k]) continue;
+                if (!w.Verts[0].Pinned && !w.Verts[0].Active) { Abort(w); yield break; }
+                Node rk = w.RadEnd[k];
+                if (!rk.Active && !rk.Pinned) continue;
+                yield return GoNode(rk, 85);
+                if (!goOk) { Abort(w); yield break; }
+                sp.LayFrom = rk;
+                yield return Straight(Two(Waypoint.OnNode(rk), Waypoint.OnNode(w.Hub)), 70);
+                sp.LayFrom = null;
+                if (sp.Interrupted) yield break;
+                ActivateChain(w, w.Radials[k], w.Hub, rk, 0.95f);
+            }
+            w.Hub.Held = false;
+            // capture spiral, laid from the outside in
+            State = "build-spiral";
+            Node cur = null;
+            foreach (var s in w.Spiral)
+            {
+                if (!w.Verts[0].Pinned && !w.Verts[0].Active) { Abort(w); yield break; }
+                if (!s.A.Active || !s.B.Active || s.Broken) continue;
+                if (cur != s.A)
+                {
+                    yield return GoNode(s.A, 80);
+                    if (sp.Interrupted) yield break;
+                    if (!goOk) { if (g.Debug) M.Log("spiral skip"); continue; }
+                }
+                sp.LayFrom = s.A;
+                yield return Straight(Two(Waypoint.OnNode(s.A), Waypoint.OnNode(s.B)), 75);
+                sp.LayFrom = null;
+                if (sp.Interrupted) yield break;
+                w.Activate(s, 1.02f);
+                cur = s.B;
+            }
+            w.Building = false; w.Complete = true; BuildingWeb = null; w.BuiltT = g.Time;
+            foreach (var nd in w.Nodes) if (nd.Active || nd.Pinned) { nd.Home = nd.P; nd.HasHome = true; }
+            if (Usable(w)) MyWeb = w;
+            if (MyWeb == w) { yield return GoNode(w.Hub, 60); }
+        }
+
+        IEnumerator HubLife()
+        {
+            State = "hub";
+            var w = MyWeb;
+            yield return GoNode(w.Hub, 60);
+            if (!goOk) { if (!Usable(w)) MyWeb = null; yield break; }
+            float t = 0, leave = M.R(45, 140);
+            while (true)
+            {
+                if (!Usable(w)) { MyWeb = null; sp.HasUp = false; yield break; }
+                sp.HasUp = true; sp.UpOverride = new V2(1, 0); sp.Facing = 1;
+                var f = g.CaughtOn(w);
+                if (f != null && !f.Wrapped && ((g.Energy > 82 && Larder(w) >= 4) || g.Energy > 96))
+                {
+                    // gorged and the larder is full: let it struggle free
+                    f.Ignored = true; if (f.NetId < 0 || ignoredLog.Add(f.NetId)) M.Log("full, ignoring a " + f.Kind + " in the web");
+                    f = null;
+                }
+                if (f != null)
+                {
+                    sp.HasUp = false;
+                    yield return Hunt(f);
+                    sp.HasFocus = false; sp.Wiggle = false;
+                    yield return GoNode(w.Hub, 60);
+                    if (!goOk) yield break;
+                    continue;
+                }
+                repairT -= g.Dt;
+                if (repairT <= 0)
+                {
+                    repairT = 1.5f;
+                    if (Displaced(w) > 0.25f) { sp.HasUp = false; yield break; }   // wrecked: let Life decide to rebuild
+                    Node tip;
+                    if (FindLoose(w, out tip) != null)
+                    {
+                        sp.HasUp = false;
+                        yield return CleanLoose(w);
+                        if (sp.Interrupted) yield break;
+                        yield return GoNode(w.Hub, 70);
+                        if (!goOk) yield break;
+                        State = "hub";
+                        continue;
+                    }
+                    if (FindRepair(w) != null)
+                    {
+                        sp.HasUp = false;
+                        yield return Repair(w);
+                        if (sp.Interrupted) yield break;
+                        yield return GoNode(w.Hub, 70);
+                        if (!goOk) yield break;
+                        State = "hub";
+                        continue;
+                    }
+                }
+                if (g.Time > drinkCd && sp.Mode == SMode.Walk)
+                {
+                    drinkCd = g.Time + M.R(70, 160);
+                    Spring wet = null; float bw = 0.45f;
+                    foreach (var s in w.Springs) if (s.Active && s.Wet > bw && V2.Dist((s.A.P + s.B.P) * 0.5f, sp.Pos) < 30) { bw = s.Wet; wet = s; }
+                    if (wet != null)
+                    {
+                        // sip the droplets beaded on the silk next to the hub
+                        State = "drink"; M.Log("drinking dew off the silk");
+                        float dt2 = 0, dur = M.R(2.5f, 5f);
+                        while (dt2 < dur) { if (sp.Interrupted) yield break; sp.HasFocus = true; sp.Focus = V2.Lerp(wet.A.P, wet.B.P, 0.5f); wet.Wet = Math.Max(0, wet.Wet - g.Dt * 0.3f); dt2 += g.Dt; yield return null; }
+                        sp.HasFocus = false; State = "hub";
+                    }
+                }
+                t += g.Dt;
+                if (t > leave) { sp.HasUp = false; yield break; }
+                yield return null;
+            }
+        }
+
+        float repairT, drinkCd; HashSet<int> ignoredLog = new HashSet<int>();
+
+        // A broken strand is re-laid only between points that are still where they belong; a node that fell away
+        // entirely is re-laid at its old spot. Dangling remnants are eaten first (CleanLoose), never tied back in.
+        Spring FindRepair(Web w)
+        {
+            var anch = g.AnchoredSet(); V2 sh = Shift(w);
+            Spring best = null; int bk = 99;
+            foreach (var s in w.Springs)
+            {
+                if (!s.Broken || s.Repaired || s.Kind >= bk) continue;
+                bool aOk = Good(s.A, anch, sh), bOk = Good(s.B, anch, sh);
+                if ((aOk && (bOk || Gone(s.B))) || (bOk && Gone(s.A))) { best = s; bk = s.Kind; }
+            }
+            return best;
+        }
+
+        Spring RepairFrom(Web w, Node cur)
+        {
+            var anch = g.AnchoredSet(); V2 sh = Shift(w);
+            Spring best = null; int bk = 99;
+            foreach (var s in w.Springs)
+            {
+                if (!s.Broken || s.Repaired || s.Kind >= bk || (s.A != cur && s.B != cur)) continue;
+                Node o = s.A == cur ? s.B : s.A;
+                if (Good(o, anch, sh) || Gone(o)) { best = s; bk = s.Kind; }
+            }
+            return best;
+        }
+
+        IEnumerator Repair(Web w)
+        {
+            State = "repair";
+            Node cur = null;
+            for (int fixes = 0; fixes < 60; fixes++)
+            {
+                Spring b = cur != null ? RepairFrom(w, cur) : null;     // keep going outward from a node just re-laid
+                if (b == null) b = FindRepair(w);
+                if (b == null) { if (fixes > 0) M.Log("re-spun " + fixes + " strands"); yield break; }
+                b.Repaired = true;
+                var anch = g.AnchoredSet(); V2 sh = Shift(w);
+                Node a = b.A, c = b.B;
+                bool aOk = Good(a, anch, sh), cOk = Good(c, anch, sh);
+                if ((!aOk && cOk) || (aOk && cOk && V2.Dist(sp.Pos, c.P) < V2.Dist(sp.Pos, a.P))) { var tmp = a; a = c; c = tmp; }
+                if (cur != null && (b.A == cur || b.B == cur)) { a = cur; c = b.A == cur ? b.B : b.A; }
+                yield return GoNode(a, 85);
+                if (sp.Interrupted) yield break;
+                if (!goOk) continue;
+                bool restore = Gone(c);
+                if (restore) { c.P = c.Home + sh; c.PP = c.P; }
+                sp.LayFrom = a;
+                yield return Straight(Two(Waypoint.OnNode(a), Waypoint.OnNode(c)), 70);
+                sp.LayFrom = null;
+                if (sp.Interrupted) yield break;
+                if (!(c.Active || c.Pinned || restore)) { cur = null; continue; }
+                if (restore) c.RestoredT = g.Time;
+                cur = restore ? c : null;
+                var ns = w.AddSpring(a, c, b.Kind);
+                w.Activate(ns, b.Kind == 2 ? 1.02f : 0.97f);
+                g.RebuildActiveNow();
+            }
+        }
+
+        IEnumerator Hunt(Fly f)
+        {
+            State = "hunt";
+            f.Taken = true;
+            if (f.Sp == null) { f.Taken = false; yield break; }
+            var w = f.Sp.W;
+            bool larder = f.Wrapped;
+            // locate by vibration: turn toward the shaking thread, a moment's pause, then the rush
+            sp.HasFocus = true; sp.Focus = f.P;
+            yield return Wait(larder ? 0.2f : M.R(0.12f, 0.4f));
+            if (f.Sp == null) { f.Taken = false; sp.HasFocus = false; yield break; }
+            Node n = V2.Dist(sp.Pos, f.Sp.A.P) < V2.Dist(sp.Pos, f.Sp.B.P) ? f.Sp.A : f.Sp.B;
+            yield return GoNode(n, larder ? 60 : 100);
+            if (!goOk || f.Sp == null) { f.Taken = false; yield break; }
+            var wp2 = new Waypoint(); wp2.Sp = f.Sp; wp2.H = 0;
+            float len = Math.Max(1, V2.Dist(f.Sp.A.P, f.Sp.B.P));
+            float back = 7 * sp.S / len;
+            wp2.St = n == f.Sp.A ? Math.Max(0, f.St - back) : Math.Min(1, f.St + back);
+            wp2.P = V2.Lerp(f.Sp.A.P, f.Sp.B.P, wp2.St);
+            yield return Straight(Two(Waypoint.OnNode(n), wp2), larder ? 40 : 55);
+            if (sp.Interrupted || f.Sp == null) { f.Taken = false; yield break; }
+            if (g.Online && f.NetId >= 0)
+            {
+                yield return ClaimFly(f.NetId);
+                if (!claimOk) { f.Taken = false; f.Dead = true; yield break; }
+            }
+            float t;
+            if (!larder)
+            {
+                sp.LungeT = 0.25f;                                   // venomous bite first, then the wrap
+                float wrapT = f.Kind == "moth" ? 3.6f : 2.2f;
+                t = 0;
+                while (t < wrapT)
+                {
+                    if (f.Sp == null || sp.Interrupted) { f.Taken = false; sp.HasFocus = false; sp.Wiggle = false; yield break; }
+                    sp.HasFocus = true; sp.Focus = f.P; sp.Wiggle = true; f.Wrap = t / wrapT;
+                    t += g.Dt; yield return null;
+                }
+                f.Wrapped = true; f.Wrap = 1; sp.Wiggle = false;
+                w.Catches++; w.LastCatchT = g.Time;
+                if (g.Energy > 82 && g.Online && f.NetId >= 0)
+                {
+                    // not hungry: leave the bundle hanging in the web for later
+                    g.Send(new Dictionary<string, object> { { "type", "wrap_fly" }, { "fly", f.NetId } });
+                    f.Taken = false; sp.HasFocus = false;
+                    M.Log("wrapped a " + f.Kind + " and left it in the larder (energy " + (int)g.Energy + ")");
+                    yield break;
+                }
+            }
+            // cut it loose and carry it to the hub to feed
+            if (w.Hub != null && Usable(w) && V2.Dist(f.P, w.Hub.P) > 25)
+            {
+                if (g.Online && f.NetId >= 0) g.Send(new Dictionary<string, object> { { "type", "carry_fly" }, { "fly", f.NetId } });
+                f.Sp = null; f.Carried = true; sp.HasFocus = false;
+                yield return GoNode(w.Hub, 55);
+                if (sp.Interrupted) yield break;
+            }
+            float eatT = f.Kind == "moth" ? 6.5f : 4f;
+            t = 0;
+            while (t < eatT)
+            {
+                if (sp.Interrupted) { sp.HasFocus = false; yield break; }
+                sp.HasFocus = true; sp.Focus = f.P;
+                f.Eat = t / eatT * 0.6f; t += g.Dt; yield return null;
+            }
+            f.Dead = true; sp.HasFocus = false;
+            if (g.Online && f.NetId >= 0) g.Send(new Dictionary<string, object> { { "type", "eat_fly" }, { "fly", f.NetId } });
+            else if (!g.Online) g.Energy = Math.Min((float)Rules.MaxEnergy, g.Energy + (float)Rules.FlyEnergy);
+            g.DropHusk(f.P, f.Kind, false);                        // the sucked-dry remains are cut away and dropped
+            M.Log("fed on a " + (larder ? "stored " : "") + f.Kind + ", dropped the husk");
+            // clean the chelicerae and front legs
+            State = "groom";
+            sp.HasFocus = true; sp.Focus = sp.Pos + sp.F * (6 * sp.S); sp.Wiggle = true;
+            yield return Wait(M.R(1.5f, 3f));
+            sp.Wiggle = false; sp.HasFocus = false;
+        }
+    }
+
+    // ------------------------------------------------------------------ overlay window
+    class Overlay : Form
+    {
+        public Overlay()
+        {
+            FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual;
+            Text = "Desk Spider"; AutoScaleMode = AutoScaleMode.None;
+        }
+        protected override CreateParams CreateParams
+        {
+            get { var cp = base.CreateParams; cp.ExStyle |= 0x80000 | 0x80 | 0x08000000 | 0x8; return cp; }
+        }
+        protected override bool ShowWithoutActivation { get { return true; } }
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x02E0) return;                               // WM_DPICHANGED: we handle physical pixels ourselves
+            if (m.Msg == 0x0021) { m.Result = (IntPtr)3; return; }     // WM_MOUSEACTIVATE -> MA_NOACTIVATE
+            base.WndProc(ref m);
+        }
+        protected override void OnPaintBackground(PaintEventArgs e) { }
+        protected override void OnPaint(PaintEventArgs e) { }
+    }
+
+    // ------------------------------------------------------------------ game
+    partial class Game
+    {
+        public World World = new World();
+        public Canvas Cv = new Canvas();
+        public Overlay Form;
+        public List<Web> Webs = new List<Web>();
+        public List<Spring> ActiveSprings = new List<Spring>();
+        public List<Fly> Flies = new List<Fly>();
+        public Spider Sp; public Brain Br;
+        public int FrameNo; public float Dt, Time;
+        public Node CastA, CastB; public float CastT;
+        public float Scale = 1.3f; public bool HaloOn = true, Paused; public int SimSpeed = 1;
+
+        NotifyIcon tray; ContextMenuStrip menu;
+        Stopwatch sw = Stopwatch.StartNew(); double last;
+        V2 cursor, lastCursor, cursorVel; bool dragSpider; Node dragNode; V2 grabOff;
+        bool hoverSpider; Spring hoverSpring; bool cursorHand;
+        float flyTimer = 5, monTimer, topTimer;
+
+        uint cMothBody = Canvas.Col(255, 110, 92, 70), cMothWing = Canvas.Col(230, 205, 190, 160);
+        uint cSpider, cDim, cHalo, cSilk, cSpiral, cDrag, cSilkHalo, cFly, cWing, cHover;
+
+        public void Start()
+        {
+            cSpider = Canvas.Col(255, Rgb[0], Rgb[1], Rgb[2]); cDim = Canvas.Col(150, Rgb[0], Rgb[1], Rgb[2]); cHalo = Canvas.Col(120, 30, 16, 10);
+            cSilk = Canvas.Col(220, 236, 236, 242); cSpiral = Canvas.Col(180, 236, 236, 242); cDrag = Canvas.Col(150, 236, 236, 242);
+            cSilkHalo = Canvas.Col(65, 0, 0, 0); cFly = Canvas.Col(255, 24, 24, 24); cWing = Canvas.Col(150, 200, 212, 232);
+            cHover = Canvas.Col(255, 90, 180, 255);
+
+            World.ScanMonitors();
+            Form = new Overlay();
+            IntPtr h = Form.Handle;
+            World.Self = h;
+            ResizeCanvas();
+            Form.MouseDown += OnMouseDown;
+            Form.MouseUp += OnMouseUp;
+            BuildTray();
+
+            RC pm = World.Mons[0];
+            foreach (var m in World.Mons) if (m.Contains(0, 0)) pm = m;
+            float x = (pm.L + pm.R) / 2f + M.R(-200, 200);
+            Sp = new Spider(this, Scale, new V2(x, pm.T + 20));
+            Sp.Mode = SMode.Fall; Sp.Rope = true; Sp.RopeP = new V2(x, pm.T); Sp.RopeH = IntPtr.Zero; Sp.RopeSide = 10; Sp.RopeLen = 15; Sp.RopeMode = 1;
+            Br = new Brain(this, Sp);
+            if (Debug) { Br.ForceBuild = true; SimSpeed = 3; }
+            Native.timeBeginPeriod(1);
+            NetStart();
+            Application.Idle += OnIdle;
+        }
+
+        void ResizeCanvas()
+        {
+            int w = World.V.R - World.V.L, h = World.V.B - World.V.T;
+            Cv.Create(World.V.L, World.V.T, w, h);
+            Native.SetWindowPos(Form.Handle, new IntPtr(-1), World.V.L, World.V.T, w, h, 0x0010);
+        }
+
+        // ---------------- tray
+        void BuildTray()
+        {
+            menu = new ContextMenuStrip();
+            menu.Items.Add("Skip ahead 6 hours", null, delegate { Send(new Dictionary<string, object> { { "type", "clock_test" } }); });
+            menu.Items.Add("Change the weather", null, delegate { Send(new Dictionary<string, object> { { "type", "weather_test" } }); });
+            menu.Items.Add("Summon a wasp", null, delegate { Send(new Dictionary<string, object> { { "type", "spawn_creature" }, { "kind", "wasp" } }); });
+            menu.Items.Add("Release a fly", null, delegate { if (Online) Send(new Dictionary<string, object> { { "type", "spawn_fly" } }); else SpawnFly(); });
+            menu.Items.Add("Build a web now", null, delegate { Br.ForceBuild = true; Br.Restart(); });
+            menu.Items.Add("Clear all webs", null, delegate { ClearWebs(); });
+            string upd = Path.GetFullPath(Path.Combine(BaseDir, @"..\update.ps1"));
+            if (File.Exists(upd))
+                menu.Items.Add("Check for updates", null, delegate
+                {
+                    try { var psi = new ProcessStartInfo("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -File \"" + upd + "\""); psi.UseShellExecute = true; Process.Start(psi); } catch { }
+                });
+            var size = new ToolStripMenuItem("Spider size");
+            foreach (var kv in new KeyValuePair<string, float>[] {
+                new KeyValuePair<string,float>("Small", 1.0f), new KeyValuePair<string,float>("Medium", 1.3f),
+                new KeyValuePair<string,float>("Large", 1.8f), new KeyValuePair<string,float>("Huge", 2.5f) })
+            {
+                float s = kv.Value;
+                size.DropDownItems.Add(kv.Key, null, delegate { Scale = s; Sp.SetScale(s); });
+            }
+            menu.Items.Add(size);
+            var speed = new ToolStripMenuItem("Simulation speed");
+            foreach (int sv in new int[] { 1, 2, 4 })
+            {
+                int v = sv;
+                speed.DropDownItems.Add(v + "x", null, delegate { SimSpeed = v; });
+            }
+            menu.Items.Add(speed);
+            var halo = new ToolStripMenuItem("Contrast outline"); halo.Checked = true;
+            halo.Click += delegate { HaloOn = !HaloOn; halo.Checked = HaloOn; };
+            menu.Items.Add(halo);
+            var pause = new ToolStripMenuItem("Pause");
+            pause.Click += delegate { Paused = !Paused; pause.Checked = Paused; };
+            menu.Items.Add(pause);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Quit", null, delegate { tray.Visible = false; Net.Stop(); Application.Exit(); });
+
+            tray = new NotifyIcon();
+            tray.Icon = MakeIcon(); tray.Text = Name; tray.ContextMenuStrip = menu; tray.Visible = true;
+        }
+
+        Icon MakeIcon()
+        {
+            var bmp = new Bitmap(32, 32);
+            using (var gr = Graphics.FromImage(bmp))
+            {
+                gr.Clear(Color.Transparent);
+                using (var p = new Pen(Color.Black, 2))
+                {
+                    gr.DrawEllipse(p, 11, 14, 10, 12); gr.DrawEllipse(p, 13, 7, 6, 7);
+                    int[,] legs = { { 13, 10, 6, 4, 2, 10 }, { 13, 12, 5, 11, 1, 18 }, { 13, 13, 5, 17, 2, 26 }, { 14, 14, 7, 22, 5, 31 } };
+                    for (int i = 0; i < 4; i++)
+                    {
+                        gr.DrawLine(p, legs[i, 0], legs[i, 1], legs[i, 2], legs[i, 3]); gr.DrawLine(p, legs[i, 2], legs[i, 3], legs[i, 4], legs[i, 5]);
+                        gr.DrawLine(p, 32 - legs[i, 0], legs[i, 1], 32 - legs[i, 2], legs[i, 3]); gr.DrawLine(p, 32 - legs[i, 2], legs[i, 3], 32 - legs[i, 4], legs[i, 5]);
+                    }
+                }
+            }
+            return Icon.FromHandle(bmp.GetHicon());
+        }
+
+        // ---------------- loop
+        void OnIdle(object s, EventArgs e)
+        {
+            Native.MSG m;
+            while (!Native.PeekMessage(out m, IntPtr.Zero, 0, 0, 0))
+            {
+                double now = sw.Elapsed.TotalSeconds;
+                float dt = (float)Math.Min(0.05, Math.Max(0.001, now - last)); last = now;
+                try
+                {
+                    if (!Paused) for (int k = 0, steps = Online ? TimeScale : SimSpeed; k < steps; k++) Update(dt);
+                    Render();
+                }
+                catch (Exception ex) { M.Log(ex.ToString()); }
+                Native.DwmFlush();
+                if (sw.Elapsed.TotalSeconds - now < 0.004) Thread.Sleep(Paused ? 30 : 2);
+            }
+        }
+
+        void Update(float dt)
+        {
+            FrameNo++; Dt = dt; Time += dt;
+            monTimer -= dt;
+            if (monTimer <= 0) { monTimer = 3; if (World.ScanMonitors()) ResizeCanvas(); }
+            topTimer -= dt;
+            if (topTimer <= 0) { topTimer = 2; Native.SetWindowPos(Form.Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0013); }
+            World.Scan();
+            foreach (var w in Webs)
+                foreach (var n in w.Nodes)
+                    if (n.Pinned && !World.Track(ref n.P, n.Hwnd, n.Side)) { n.Pinned = false; n.Hwnd = IntPtr.Zero; }
+            RebuildActive();
+            UpdateInput(dt);
+            for (int i = 0; i < 2; i++) WebStep(dt / 2);
+            CheckBreaks(dt);
+            WetSilk(dt);
+            UpdateFlies(dt);
+            Sp.Update(dt);
+            Sp.UpdateShed(dt); UpdateHusks(dt);
+            Br.Update(dt);
+            NetUpdate(dt);
+            if (Debug && FrameNo % 30 == 0 && File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "break.flag")))
+            {
+                File.Delete(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "break.flag"));
+                if (Br.MyWeb != null) { int n = 0; foreach (var sp2 in Br.MyWeb.Springs) if (sp2.Active && M.Chance(0.12f)) { Break(sp2); n++; } M.Log("DEBUG broke " + n); }
+            }
+            dbgT -= dt;
+            if (Debug && dbgT <= 0)
+            {
+                dbgT = 1f;
+                int planted = 0; foreach (var l in Sp.Legs) if (l.Planted) planted++;
+                M.Log(string.Format("mode={0} pos={1:0},{2:0} rope={3}/{4} len={5:0} routeDone={6} ri={7}/{8} rest={9} planted={10} webs={11} springs={12} brain={13} segs={14} wins={15} mood={16} hp={17:0} st={18:0} en={19:0} online={20}",
+                    Sp.Mode, Sp.Pos.X, Sp.Pos.Y, Sp.Rope, Sp.RopeMode, Sp.RopeLen, Sp.RouteDone, Sp.RI, Sp.Route == null ? 0 : Sp.Route.Count,
+                    Sp.Rest == null ? "null" : (Sp.Rest.Nd != null ? "node" : Sp.Rest.Hwnd + ":" + Sp.Rest.Side), planted, Webs.Count, ActiveSprings.Count, Br.State, World.Segs.Count, World.Wins.Count, Br.Mood, Health, Stamina, Energy, Online));
+            }
+        }
+        float dbgT; public bool Debug = File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "debug.flag"));
+
+        public void RebuildActiveNow() { RebuildActive(); }
+        void RebuildActive()
+        {
+            ActiveSprings.Clear();
+            foreach (var w in Webs) foreach (var s in w.Springs) if (s.Active) ActiveSprings.Add(s);
+        }
+
+        // ---------------- input
+        bool LDown() { return (Native.GetAsyncKeyState(0x01) & 0x8000) != 0; }
+
+        void UpdateInput(float dt)
+        {
+            Native.POINT cp; Native.GetCursorPos(out cp);
+            cursor = new V2(cp.X, cp.Y);
+            cursorVel = V2.Lerp(cursorVel, (cursor - lastCursor) / Math.Max(dt, 0.001f), 0.5f);
+            lastCursor = cursor;
+            if (dragSpider)
+            {
+                Sp.GrabTarget = cursor + grabOff;
+                if (!LDown() || Sp.Mode != SMode.Grab) EndDrag();
+            }
+            else if (dragNode != null)
+            {
+                dragNode.HoldP = cursor;
+                if (!LDown() || !dragNode.Active) EndDrag();
+            }
+            hoverSpider = false; hoverSpring = null;
+            if (!dragSpider && dragNode == null)
+            {
+                hoverSpider = Sp.HitTest(cursor);
+                if (!hoverSpider)
+                {
+                    float best = 5;
+                    foreach (var s in ActiveSprings)
+                    {
+                        float t; float d = M.SegDist(cursor, s.A.P, s.B.P, out t);
+                        if (d < best) { best = d; hoverSpring = s; }
+                    }
+                }
+            }
+            bool hand = hoverSpider || hoverSpring != null || dragSpider || dragNode != null;
+            if (hand != cursorHand) { cursorHand = hand; Form.Cursor = hand ? Cursors.Hand : Cursors.Default; }
+        }
+
+        void OnMouseDown(object s, MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Right)
+            {
+                if (hoverSpider || hoverSpring != null) menu.Show(Cursor.Position);
+                return;
+            }
+            if (e.Button != MouseButtons.Left) return;
+            if (hoverSpider)
+            {
+                dragSpider = true; grabOff = Sp.Pos - cursor; Sp.GrabTarget = Sp.Pos; Sp.StartGrab();
+            }
+            else if (hoverSpring != null && hoverSpring.Active)
+            {
+                dragNode = SplitSpring(hoverSpring, cursor);
+                dragNode.Held = true; dragNode.HoldP = cursor;
+            }
+        }
+        void OnMouseUp(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) EndDrag(); }
+
+        void EndDrag()
+        {
+            if (dragSpider) { dragSpider = false; if (Sp.Mode == SMode.Grab) Sp.Release(cursorVel); }
+            if (dragNode != null) { dragNode.Held = false; dragNode = null; }
+        }
+
+        Node SplitSpring(Spring s, V2 p)
+        {
+            float t; M.SegDist(p, s.A.P, s.B.P, out t);
+            t = M.Clamp(t, 0.02f, 0.98f);
+            Web w = s.W;
+            var n = w.AddNode(V2.Lerp(s.A.P, s.B.P, t)); n.Active = true;
+            s.Active = false; s.Broken = true; s.Repaired = true; s.A.Deg--; s.B.Deg--;
+            var s1 = w.AddSpring(s.A, n, s.Kind); s1.Active = true; s1.Rest = Math.Max(0.5f, s.Rest * t);
+            var s2 = w.AddSpring(n, s.B, s.Kind); s2.Active = true; s2.Rest = Math.Max(0.5f, s.Rest * (1 - t));
+            s.A.Deg++; s.B.Deg++; n.Deg = 2;
+            foreach (var f in Flies)
+                if (f.Sp == s) { if (f.St < t) { f.Sp = s1; f.St = f.St / t; } else { f.Sp = s2; f.St = (f.St - t) / (1 - t); } }
+            RebuildActive();
+            return n;
+        }
+
+        // ---------------- silk physics
+        void WebStep(float dt)
+        {
+            V2 gacc = new V2(0, (float)Rules.SilkGravity * (1 + (float)Rules.RainSilkWeight * Rain) * dt * dt);
+            foreach (var w in Webs)
+                foreach (var n in w.Nodes)
+                {
+                    if (!n.Active && !n.Held) continue;
+                    if (n.Held) { n.PP = n.P; n.P = n.HoldP; continue; }
+                    if (n.Pinned) { n.PP = n.P; continue; }
+                    V2 v = (n.P - n.PP) * 0.985f;
+                    n.PP = n.P; n.P = n.P + v + gacc;
+                }
+            for (int it = 0; it < 12; it++)
+                foreach (var s in ActiveSprings)
+                {
+                    V2 d = s.B.P - s.A.P; float L = d.Len;
+                    if (L <= s.Rest || L < 1e-5f) continue;
+                    float wa = (s.A.Pinned || s.A.Held || !s.A.Active) ? 0 : 1, wb = (s.B.Pinned || s.B.Held || !s.B.Active) ? 0 : 1;
+                    if (s.A.Held) wa = 0; if (s.B.Held) wb = 0;
+                    if (wa + wb == 0) continue;
+                    float corr = (L - s.Rest) / L / (wa + wb) * 0.9f;
+                    s.A.P += d * (corr * wa); s.B.P -= d * (corr * wb);
+                }
+        }
+
+        void Break(Spring s)
+        {
+            if (!s.Active) return;
+            s.Active = false; s.Broken = true; s.W.Damaged = true;
+            s.A.Deg--; s.B.Deg--;
+            if (s.A.Deg <= 0 && !s.A.Pinned && !s.A.Held) s.A.Active = false;
+            if (s.B.Deg <= 0 && !s.B.Pinned && !s.B.Held) s.B.Active = false;
+            foreach (var f in Flies) if (f.Sp == s) { f.Sp = null; if (f.Wrapped && !f.Dead) { f.Dead = true; DropHusk(f.P, f.Kind, true); } }
+        }
+
+        void CheckBreaks(float dt)
+        {
+            float floor = World.V.B + 60;
+            for (int wi = Webs.Count - 1; wi >= 0; wi--)
+            {
+                var w = Webs[wi];
+                w.Age += dt;
+                Spring worst = null; float ws = 0;
+                foreach (var s in w.Springs)
+                {
+                    if (!s.Active) continue;
+                    if (s.A.P.Y > floor || s.B.P.Y > floor) { Break(s); continue; }
+                    float L = V2.Dist(s.A.P, s.B.P);
+                    float th = s.Kind == 0 ? 2.1f : s.Kind == 1 ? 2.2f : s.Kind == 2 ? 2.6f : 2.0f;
+                    float strain = L / s.Rest / th;
+                    if (strain > 1 && strain > ws) { ws = strain; worst = s; }
+                }
+                if (worst != null) Break(worst);
+                if (w.Dragline && w.Life > 0)
+                {
+                    w.Life -= dt;
+                    if (w.Life <= 0) foreach (var s in w.Springs) Break(s);
+                }
+                if (!w.Building && w.Age > 2 && w.ActiveCount() == 0)
+                {
+                    Webs.RemoveAt(wi);
+                    if (Br.MyWeb == w) Br.MyWeb = null;
+                }
+            }
+            RebuildActive();
+        }
+
+        public HashSet<Node> AnchoredSet()
+        {
+            var adj = new Dictionary<Node, List<Node>>();
+            var seen = new HashSet<Node>(); var q = new Queue<Node>();
+            foreach (var s in ActiveSprings)
+            {
+                List<Node> l;
+                if (!adj.TryGetValue(s.A, out l)) { l = new List<Node>(); adj[s.A] = l; } l.Add(s.B);
+                if (!adj.TryGetValue(s.B, out l)) { l = new List<Node>(); adj[s.B] = l; } l.Add(s.A);
+                foreach (var n in new Node[] { s.A, s.B }) if ((n.Pinned || n.Held) && seen.Add(n)) q.Enqueue(n);
+            }
+            while (q.Count > 0)
+            {
+                var n = q.Dequeue(); List<Node> l;
+                if (!adj.TryGetValue(n, out l)) continue;
+                foreach (var m in l) if (seen.Add(m)) q.Enqueue(m);
+            }
+            return seen;
+        }
+
+        public void Dissolve(Web w) { foreach (var s in w.Springs) Break(s); w.Building = false; }
+
+        public bool Anchored(Node start)
+        {
+            if (start.Pinned || start.Held) return true;
+            if (!start.Active) return false;
+            var adj = new Dictionary<Node, List<Node>>();
+            foreach (var s in ActiveSprings)
+            {
+                List<Node> l;
+                if (!adj.TryGetValue(s.A, out l)) { l = new List<Node>(); adj[s.A] = l; } l.Add(s.B);
+                if (!adj.TryGetValue(s.B, out l)) { l = new List<Node>(); adj[s.B] = l; } l.Add(s.A);
+            }
+            var seen = new HashSet<Node>(); var q = new Queue<Node>(); q.Enqueue(start); seen.Add(start);
+            while (q.Count > 0)
+            {
+                var n = q.Dequeue();
+                if (n.Pinned || n.Held) return true;
+                List<Node> l; if (!adj.TryGetValue(n, out l)) continue;
+                foreach (var m in l) if (seen.Add(m)) q.Enqueue(m);
+            }
+            return false;
+        }
+
+        public void AddWeb(Web w)
+        {
+            int count = 0; Web oldest = null;
+            foreach (var x in Webs) if (!x.Dragline) { count++; if (x != Br.MyWeb && (oldest == null || x.Age > oldest.Age)) oldest = x; }
+            if (count >= 4 && oldest != null) foreach (var s in oldest.Springs) Break(s);
+            Webs.Add(w);
+        }
+
+        void ClearWebs()
+        {
+            foreach (var w in Webs) foreach (var s in w.Springs) Break(s);
+            foreach (var w in Webs) w.Building = false;
+            Br.MyWeb = null; Br.Restart();
+        }
+
+        public void MakeDragline(Spider sp, V2 end, Seg s)
+        {
+            int count = 0; Web oldest = null;
+            foreach (var x in Webs) if (x.Dragline && x.ActiveCount() > 0) { count++; if (oldest == null || x.Age > oldest.Age) oldest = x; }
+            if (count >= 6 && oldest != null) foreach (var x in oldest.Springs) Break(x);
+            var w = new Web(); w.Dragline = true; w.Life = M.R(60, 120);
+            Node a;
+            if (sp.RopeNode != null) a = sp.RopeNode;
+            else { a = w.AddNode(sp.RopeP); a.Pinned = true; a.Hwnd = sp.RopeH; a.Side = sp.RopeSide; }
+            var b = w.AddNode(end); b.Pinned = true; b.Hwnd = s.Hwnd; b.Side = s.Side;
+            float L = V2.Dist(a.P, end);
+            int n = Math.Max(1, (int)Math.Ceiling(L / 24));
+            Node prev = a;
+            for (int i = 1; i < n; i++) { var m = w.AddNode(V2.Lerp(a.P, end, (float)i / n)); prev = Chain(w, prev, m); }
+            Chain(w, prev, b);
+            Webs.Add(w);
+        }
+        Node Chain(Web w, Node a, Node b) { var s = w.AddSpring(a, b, 3); w.Activate(s, 1.0f); return b; }
+
+        // ---------------- supports for feet
+        public bool FindSupport(V2 T, V2 hip, float reach, V2 body, out Att a)
+        {
+            a = null; float best = 26 * Sp.S;
+            foreach (var s in World.Segs)
+            {
+                float off = s.Hz ? Math.Abs(T.Y - s.C) : Math.Abs(T.X - s.C);
+                if (off >= best) continue;
+                float al = s.Along(T);
+                if (al < s.A - best || al > s.B + best) continue;
+                V2 q = s.At(M.Clamp(al, s.A, s.B));
+                float d = V2.Dist(q, T);
+                if (d >= best || V2.Dist(q, hip) > reach) continue;
+                if (s.Off(body) < -1) continue;
+                best = d; a = new Att(); a.Type = 1; a.P = q; a.H = s.Hwnd; a.Side = s.Side;
+            }
+            if (Trespassing != null)
+                foreach (var kv in Trespassing.Springs)
+                {
+                    V2 pa = Trespassing.Nodes[kv.Value[0]], pb = Trespassing.Nodes[kv.Value[1]];
+                    if (Math.Min(pa.X, pb.X) - best > T.X || Math.Max(pa.X, pb.X) + best < T.X || Math.Min(pa.Y, pb.Y) - best > T.Y || Math.Max(pa.Y, pb.Y) + best < T.Y) continue;
+                    float t; float d = M.SegDist(T, pa, pb, out t);
+                    if (d >= best) continue;
+                    V2 q = V2.Lerp(pa, pb, t);
+                    if (V2.Dist(q, hip) > reach) continue;
+                    best = d; a = new Att(); a.Type = 1; a.P = q; a.H = IntPtr.Zero; a.Side = 10;
+                }
+            foreach (var s in ActiveSprings)
+            {
+                V2 pa = s.A.P, pb = s.B.P;
+                if (Math.Min(pa.X, pb.X) - best > T.X || Math.Max(pa.X, pb.X) + best < T.X || Math.Min(pa.Y, pb.Y) - best > T.Y || Math.Max(pa.Y, pb.Y) + best < T.Y) continue;
+                float t; float d = M.SegDist(T, pa, pb, out t);
+                if (d >= best) continue;
+                V2 q = V2.Lerp(pa, pb, t);
+                if (V2.Dist(q, hip) > reach) continue;
+                best = d; a = new Att(); a.Type = 2; a.Sp = s; a.St = t;
+            }
+            return a != null;
+        }
+
+        // ---------------- planning
+        public List<Waypoint> Plan(Spider sp, Node goalNode, IntPtr gh, int gside, V2 gp)
+        {
+            var extra = new List<KeyValuePair<int, float>>();
+            Waypoint r = sp.Rest; if (r == null) return null;
+            Node startNode = null; int startSeg = -1; float startS = 0;
+            if (r.Nd != null) startNode = r.Nd;
+            else if (r.Sp != null) startNode = V2.Dist(sp.Pos, r.Sp.A.P) < V2.Dist(sp.Pos, r.Sp.B.P) ? r.Sp.A : r.Sp.B;
+            if (startNode != null && startNode.Pinned)
+            {
+                // a pinned anchor with no live strand isn't in the nav graph: start from the surface it sits on
+                bool inGraph = false;
+                foreach (var s2 in ActiveSprings) if (s2.A == startNode || s2.B == startNode) { inGraph = true; break; }
+                if (!inGraph)
+                {
+                    var w0 = new Waypoint(); w0.P = startNode.P; w0.Hwnd = startNode.Hwnd; w0.Side = startNode.Side;
+                    r = w0; startNode = null;
+                }
+            }
+            if (startNode == null || (!startNode.Active && !startNode.Held && !startNode.Pinned))
+            {
+                startNode = null;
+                startSeg = World.FindSeg(r.Hwnd, r.Side, r.P);
+                if (startSeg < 0) startSeg = World.NearestSeg(r.P, 30 * sp.S);
+                if (startSeg < 0) return null;
+                var ss = World.Segs[startSeg];
+                startS = M.Clamp(ss.Along(r.P), ss.A, ss.B); extra.Add(new KeyValuePair<int, float>(startSeg, startS));
+            }
+            int goalSeg = -1; float goalS = 0;
+            if (goalNode == null)
+            {
+                goalSeg = World.FindSeg(gh, gside, gp); if (goalSeg < 0) return null;
+                var gs = World.Segs[goalSeg];
+                goalS = M.Clamp(gs.Along(gp), gs.A, gs.B); extra.Add(new KeyValuePair<int, float>(goalSeg, goalS));
+            }
+            var nav = new Nav(World, Webs, sp.H0, extra);
+            NavNode s = null, g = null;
+            if (startNode != null) nav.WebMap.TryGetValue(startNode, out s); else s = nav.At(startSeg, startS);
+            if (goalNode != null) nav.WebMap.TryGetValue(goalNode, out g); else g = nav.At(goalSeg, goalS);
+            if (s == null || g == null) return null;
+            if (s == g) { var one = new List<Waypoint>(); one.Add(FromNav(s)); return one; }
+            var path = nav.Path(s, g);
+            if (path == null) return null;
+            var route = new List<Waypoint>();
+            foreach (var nn in path) route.Add(FromNav(nn));
+            for (int i = 0; i + 1 < path.Count; i++)
+            {
+                if (path[i + 1].FromType == 2) route[i].Drop = true;
+                if (path[i + 1].FromType == 1)
+                {
+                    V2 E = route[i].P; V2 prev = i > 0 ? route[i - 1].Pos() : sp.Pos;
+                    if (V2.Dot(route[i + 1].N, prev - E) > 0.5f)
+                    {
+                        V2 n1 = route[i].N, n2 = route[i + 1].N;
+                        route[i].P = E + n2 * route[i].H; route[i + 1].P = E + n1 * route[i + 1].H;
+                    }
+                }
+            }
+            FixWebNormals(route);
+            return route;
+        }
+
+        Waypoint FromNav(NavNode nn)
+        {
+            var w = new Waypoint(); w.P = nn.P; w.N = nn.N; w.H = nn.H; w.Hwnd = nn.Hwnd; w.Side = nn.Side; w.Nd = nn.Nd; w.Stamp = FrameNo;
+            return w;
+        }
+
+        public void FixWebNormals(List<Waypoint> r)
+        {
+            for (int i = 0; i < r.Count; i++)
+            {
+                if (r[i].Nd == null && r[i].Sp == null) continue;
+                V2 a = i > 0 ? r[i - 1].Pos() : r[i].Pos();
+                V2 b = i < r.Count - 1 ? r[i + 1].Pos() : r[i].Pos();
+                V2 dir = (b - a).Norm();
+                V2 n = dir.Len2 > 0.5f ? dir.Right() : new V2(0, -1);
+                if (n.Y > 0) n = -n;
+                r[i].N = n; r[i].H = 0;
+                if (r[i].Nd != null && r[i].Nd.Pinned) { r[i].N = World.SideN(r[i].Nd.Side); r[i].H = Sp.H0 * 0.75f; }
+            }
+        }
+
+        // ---------------- web sites
+        bool RegionFree(V2[] poly)
+        {
+            V2 cen = new V2(0, 0); foreach (var p in poly) cen += p; cen = cen / poly.Length;
+            // shrink slightly so the edges the web hangs from don't count as crossing it
+            var sh = new V2[poly.Length];
+            for (int i = 0; i < poly.Length; i++) sh[i] = poly[i] + (cen - poly[i]).Norm() * 4;
+            for (int i = 0; i < 40; i++)
+            {
+                int k = 1 + M.Rng.Next(poly.Length - 2);
+                float a = M.R(0, 1), b = M.R(0, 1); if (a + b > 1) { a = 1 - a; b = 1 - b; }
+                V2 p = sh[0] + (sh[k] - sh[0]) * a + (sh[k + 1] - sh[0]) * b;
+                if (!World.InMon(p)) return false;
+            }
+            // no visible edge (window border / screen edge) may pass through the web's area
+            foreach (var s in World.Segs)
+            {
+                V2 a = s.At(s.A), b = s.At(s.B);
+                if (InPoly(sh, V2.Lerp(a, b, 0.5f)) || InPoly(sh, a) || InPoly(sh, b)) return false;
+                for (int j = 0; j < sh.Length; j++)
+                {
+                    float t, u;
+                    if (M.SegInt(a, b, sh[j], sh[(j + 1) % sh.Length], out t, out u)) return false;
+                }
+            }
+            foreach (var w in Webs)
+                if (!w.Dragline && w.Hub != null && w.ActiveCount() > 0 && V2.Dist(w.Hub.P, cen) < 170) return false;
+            if (ForeignOccupied(cen, poly)) return false;
+            return true;
+        }
+
+        static bool InPoly(V2[] poly, V2 p)
+        {
+            bool inside = false;
+            for (int i = 0, j = poly.Length - 1; i < poly.Length; j = i++)
+                if ((poly[i].Y > p.Y) != (poly[j].Y > p.Y) && p.X < (poly[j].X - poly[i].X) * (p.Y - poly[i].Y) / (poly[j].Y - poly[i].Y) + poly[i].X)
+                    inside = !inside;
+            return inside;
+        }
+
+        public Web FindSite(Spider sp)
+        {
+            var segs = World.Segs;
+            var cands = new List<Web>(); var scores = new List<float>();
+            for (int i = 0; i < segs.Count; i++)
+            {
+                Seg h = segs[i]; if (!h.Hz) continue;
+                // corner webs
+                for (int j = 0; j < segs.Count; j++)
+                {
+                    Seg v = segs[j]; if (v.Hz) continue;
+                    V2 C = new V2(v.C, h.C);
+                    if (C.X < h.A - 1 || C.X > h.B + 1 || C.Y < v.A - 1 || C.Y > v.B + 1) continue;
+                    float dx = v.N.X, dy = h.N.Y;
+                    float roomH = dx > 0 ? h.B - C.X : C.X - h.A;
+                    float roomV = dy > 0 ? v.B - C.Y : C.Y - v.A;
+                    if (roomH < 90 || roomV < 90) continue;
+                    float wf = WebSizeFactor(); float a = Math.Min(roomH - 5, M.R(120, 240) * wf), b = Math.Min(roomV - 5, M.R(120, 240) * wf);
+                    V2 A = new V2(C.X + dx * a, C.Y), B = new V2(C.X, C.Y + dy * b);
+                    var poly = new V2[] { C, A, B };
+                    if (!RegionFree(poly)) continue;
+                    float la = V2.Dist(B, C), lb = V2.Dist(A, C), lc = V2.Dist(A, B);
+                    V2 inc = (A * la + B * lb + C * lc) / (la + lb + lc);
+                    V2 hub = V2.Lerp(inc, (A + B + C) / 3f, 0.5f);
+                    var w = MakeWeb(poly, new IntPtr[] { h.Hwnd, h.Hwnd, v.Hwnd }, new int[] { h.Side, h.Side, v.Side },
+                        new bool[] { true, false, true }, new IntPtr[] { h.Hwnd, IntPtr.Zero, v.Hwnd }, new int[] { h.Side, 0, v.Side }, hub);
+                    float sc = 4 + (h.Hwnd != IntPtr.Zero || v.Hwnd != IntPtr.Zero ? 2f : 0);
+                    cands.Add(w); scores.Add(sc / (1 + V2.Dist(sp.Pos, hub) / 900));
+                }
+                // gap webs between a ceiling and a floor
+                if (h.N.Y > 0)
+                    for (int j = 0; j < segs.Count; j++)
+                    {
+                        Seg f = segs[j]; if (!f.Hz || f.N.Y > 0) continue;
+                        float D = f.C - h.C; if (D < 70 || D > 240) continue;
+                        float lo = Math.Max(h.A, f.A) + 4, hi = Math.Min(h.B, f.B) - 4;
+                        if (hi - lo < 100) continue;
+                        float hw = Math.Min((hi - lo) / 2, Math.Min(D * 0.65f, 150));
+                        float cx = M.R(lo + hw, hi - hw);
+                        var poly = new V2[] { new V2(cx - hw, h.C), new V2(cx + hw, h.C), new V2(cx + hw, f.C), new V2(cx - hw, f.C) };
+                        if (!RegionFree(poly)) continue;
+                        var w = MakeWeb(poly, new IntPtr[] { h.Hwnd, h.Hwnd, f.Hwnd, f.Hwnd }, new int[] { h.Side, h.Side, f.Side, f.Side },
+                            new bool[] { true, false, true, false }, new IntPtr[] { h.Hwnd, IntPtr.Zero, f.Hwnd, IntPtr.Zero }, new int[] { h.Side, 0, f.Side, 0 },
+                            new V2(cx, h.C + D * 0.45f));
+                        float sc = 0.4f + (h.Hwnd != IntPtr.Zero && f.Hwnd != IntPtr.Zero ? 0.6f : 0);
+                        cands.Add(w); scores.Add(sc / (1 + V2.Dist(sp.Pos, w.Hub.P) / 900));
+                    }
+            }
+            // gap webs between two facing walls
+            for (int i = 0; i < segs.Count; i++)
+            {
+                Seg l = segs[i]; if (l.Hz || l.N.X < 0) continue;
+                for (int j = 0; j < segs.Count; j++)
+                {
+                    Seg r = segs[j]; if (r.Hz || r.N.X > 0) continue;
+                    float D = r.C - l.C; if (D < 70 || D > 240) continue;
+                    float lo = Math.Max(l.A, r.A) + 4, hi = Math.Min(l.B, r.B) - 4;
+                    if (hi - lo < 100) continue;
+                    float hh = Math.Min((hi - lo) / 2, Math.Min(D * 0.65f, 150));
+                    float cy = M.R(lo + hh, hi - hh);
+                    var poly = new V2[] { new V2(l.C, cy - hh), new V2(r.C, cy - hh), new V2(r.C, cy + hh), new V2(l.C, cy + hh) };
+                    if (!RegionFree(poly)) continue;
+                    var w = MakeWeb(new V2[] { poly[3], poly[0], poly[1], poly[2] },
+                        new IntPtr[] { l.Hwnd, l.Hwnd, r.Hwnd, r.Hwnd }, new int[] { l.Side, l.Side, r.Side, r.Side },
+                        new bool[] { true, false, true, false }, new IntPtr[] { l.Hwnd, IntPtr.Zero, r.Hwnd, IntPtr.Zero }, new int[] { l.Side, 0, r.Side, 0 },
+                        new V2((l.C + r.C) / 2f, cy));
+                    float sc = 0.4f + (l.Hwnd != IntPtr.Zero && r.Hwnd != IntPtr.Zero ? 0.6f : 0);
+                    cands.Add(w); scores.Add(sc / (1 + V2.Dist(sp.Pos, w.Hub.P) / 900));
+                }
+            }
+            if (cands.Count == 0) return null;
+            for (int i = 0; i < cands.Count; i++) scores[i] *= SiteFactor(cands[i].Hub.P);
+            float total = 0; foreach (var s in scores) total += s;
+            float pick = M.R(0, total);
+            for (int i = 0; i < cands.Count; i++) { pick -= scores[i]; if (pick <= 0) return cands[i]; }
+            return cands[cands.Count - 1];
+        }
+
+        Web MakeWeb(V2[] V, IntPtr[] vh, int[] vs, bool[] surf, IntPtr[] eh, int[] es, V2 hub)
+        {
+            var w = new Web(); int m = V.Length;
+            w.Verts = new List<Node>();
+            for (int i = 0; i < m; i++) { var nd = w.AddNode(V[i]); nd.Pinned = true; nd.Hwnd = vh[i]; nd.Side = vs[i]; w.Verts.Add(nd); }
+            w.SurfEdge = surf; w.Frame = new List<Spring>[m];
+            w.Hub = w.AddNode(hub);
+            float maxR = 0; foreach (var p in V) maxR = Math.Max(maxR, V2.Dist(p, hub));
+            int N = (int)M.Clamp(maxR / 9f, 12, 20);
+            float th0 = M.R(0, 6.2832f);
+            var hitEdge = new int[N]; var hitU = new float[N]; var hitP = new V2[N]; var ok = new bool[N];
+            for (int k = 0; k < N; k++)
+            {
+                V2 dir = V2.FromAngle(th0 + k * 6.2832f / N + M.R(-0.07f, 0.07f));
+                float bestT = float.MaxValue;
+                for (int j = 0; j < m; j++)
+                {
+                    float t, u;
+                    if (M.SegInt(hub, hub + dir * 4000, V[j], V[(j + 1) % m], out t, out u) && t < bestT)
+                    { bestT = t; hitEdge[k] = j; hitU[k] = u; hitP[k] = hub + dir * (4000 * t); }
+                }
+                ok[k] = bestT < float.MaxValue && V2.Dist(hitP[k], hub) > 28;
+            }
+            var radEnd = new Node[N];
+            for (int j = 0; j < m; j++)
+            {
+                var ks = new List<int>();
+                for (int k = 0; k < N; k++) if (ok[k] && hitEdge[k] == j) ks.Add(k);
+                ks.Sort(delegate (int x, int y) { return hitU[x].CompareTo(hitU[y]); });
+                if (surf[j])
+                {
+                    foreach (int k in ks) { var nd = w.AddNode(hitP[k]); nd.Pinned = true; nd.Hwnd = eh[j]; nd.Side = es[j]; radEnd[k] = nd; }
+                    continue;
+                }
+                var chain = new List<Node>(); var us = new List<float>();
+                chain.Add(w.Verts[j]); us.Add(0);
+                foreach (int k in ks) { var nd = w.AddNode(hitP[k]); nd.U = hitU[k]; radEnd[k] = nd; chain.Add(nd); us.Add(hitU[k]); }
+                chain.Add(w.Verts[(j + 1) % m]); us.Add(1);
+                float elen = V2.Dist(V[j], V[(j + 1) % m]);
+                var springs = new List<Spring>();
+                for (int c = 0; c < chain.Count - 1; c++)
+                {
+                    float u0 = us[c], u1 = us[c + 1];
+                    int n = Math.Max(1, (int)Math.Ceiling((u1 - u0) * elen / 22f));
+                    Node prev = chain[c];
+                    for (int q = 1; q < n; q++)
+                    {
+                        float uu = u0 + (u1 - u0) * q / n;
+                        var nd = w.AddNode(V2.Lerp(V[j], V[(j + 1) % m], uu)); nd.U = uu;
+                        springs.Add(w.AddSpring(prev, nd, 0)); prev = nd;
+                    }
+                    springs.Add(w.AddSpring(prev, chain[c + 1], 0));
+                }
+                w.Frame[j] = springs;
+            }
+            float r0 = 13, spc = M.Clamp(maxR / 13f, 7, 12);
+            var spiralNode = new Dictionary<int, Node>();
+            for (int k = 0; k < N; k++)
+            {
+                if (!ok[k] || radEnd[k] == null) continue;
+                Node R = radEnd[k]; float len = V2.Dist(hub, R.P); V2 dir = (R.P - hub).Norm();
+                var chain = new List<Node>(); var rad = new List<float>();
+                chain.Add(w.Hub); rad.Add(0);
+                for (int t = 0; ; t++)
+                {
+                    float r = r0 + spc * (t + (float)k / N);
+                    if (r > len * 0.9f || r > len - 6) break;
+                    var nd = w.AddNode(hub + dir * r); nd.U = r / len; spiralNode[t * N + k] = nd; chain.Add(nd); rad.Add(r);
+                }
+                chain.Add(R); rad.Add(len);
+                var springs = new List<Spring>();
+                for (int c = 0; c < chain.Count - 1; c++)
+                {
+                    float gap = rad[c + 1] - rad[c];
+                    int n = Math.Max(1, (int)Math.Ceiling(gap / 22f));
+                    Node prev = chain[c];
+                    for (int q = 1; q < n; q++)
+                    {
+                        float rr = rad[c] + gap * q / n;
+                        var nd = w.AddNode(hub + dir * rr); nd.U = rr / len;
+                        springs.Add(w.AddSpring(prev, nd, 1)); prev = nd;
+                    }
+                    springs.Add(w.AddSpring(prev, chain[c + 1], 1));
+                }
+                w.RadEnd.Add(R); w.Radials.Add(springs);
+            }
+            int maxKey = -1; foreach (int key in spiralNode.Keys) maxKey = Math.Max(maxKey, key);
+            var spl = new List<Spring>();
+            for (int g2 = 0; g2 < maxKey; g2++)
+            {
+                Node a, b;
+                if (spiralNode.TryGetValue(g2, out a) && spiralNode.TryGetValue(g2 + 1, out b)) spl.Add(w.AddSpring(a, b, 2));
+            }
+            spl.Reverse(); w.Spiral = spl;
+            return w;
+        }
+
+        // ---------------- flies
+        void SpawnFly()
+        {
+            int live = 0; foreach (var f0 in Flies) if (!f0.Dead) live++;
+            if (live >= 6) return;
+            var m = World.Mons[M.Rng.Next(World.Mons.Count)];
+            var f = new Fly();
+            int edge = M.Rng.Next(4);
+            float x = M.R(m.L + 20, m.R - 20), y = M.R(m.T + 20, m.B - 60);
+            if (edge == 0) y = m.T + 3; else if (edge == 1) x = m.L + 3; else if (edge == 2) x = m.R - 4; else y = m.T + 40;
+            f.P = new V2(x, y);
+            f.Vel = (new V2((m.L + m.R) / 2f, (m.T + m.B) / 2f) - f.P).Norm() * 100;
+            Flies.Add(f);
+        }
+
+        public Fly CaughtOn(Web w)
+        {
+            Fly stored = null;
+            foreach (var f in Flies) if (!f.Dead && !f.Taken && !f.Ignored && f.Sp != null && f.Sp.W == w) { if (!f.Wrapped) return f; if (stored == null) stored = f; }
+            return Energy < 60 ? stored : null;   // the larder: wrapped prey is eaten once hungry again
+        }
+
+        void UpdateFlies(float dt)
+        {
+            flyTimer -= dt;
+            if (Online) flyTimer = 5;
+            if (flyTimer <= 0) { flyTimer = M.R(7, 16); int live = 0; foreach (var f0 in Flies) if (!f0.Dead && f0.Sp == null) live++; if (live < 3) SpawnFly(); }
+            for (int i = Flies.Count - 1; i >= 0; i--)
+            {
+                var f = Flies[i];
+                f.Age += dt;
+                if (f.Dead) { Flies.RemoveAt(i); continue; }
+                if (f.Carried) { f.P = Sp.Pos + Sp.F * (10 * Sp.S); continue; }
+                if (f.Sp == null && Online) { f.Dead = true; continue; }
+                if (f.Sp == null)
+                {
+                    if (f.Wrapped) { f.Dead = true; continue; }
+                    f.GoalT -= dt;
+                    if (f.GoalT <= 0 || V2.Dist(f.P, f.Goal) < 20)
+                    {
+                        f.GoalT = M.R(1, 3);
+                        Web target = null;
+                        foreach (var w in Webs) if (!w.Dragline && w.Hub != null && w.Hub.Active && M.Chance(0.4f)) target = w;
+                        if (target != null) f.Goal = target.Hub.P + new V2(M.R(-90, 90), M.R(-90, 90));
+                        else { var m = World.Mons[M.Rng.Next(World.Mons.Count)]; f.Goal = new V2(M.R(m.L + 30, m.R - 30), M.R(m.T + 30, m.B - 80)); }
+                        if (f.Age > 70) f.Goal = new V2(f.P.X, World.V.T - 200);
+                    }
+                    V2 desired = (f.Goal - f.P).Norm() * 120;
+                    f.Vel += (desired - f.Vel) * Math.Min(1, dt * 2.5f) + new V2(M.R(-1, 1), M.R(-1, 1)) * (900 * dt);
+                    if (f.Vel.Len > 190) f.Vel = f.Vel.Norm() * 190;
+                    V2 prev = f.P; f.P += f.Vel * dt;
+                    if (!World.InMon(f.P))
+                    {
+                        if (f.Age > 70) { f.Dead = true; continue; }
+                        f.P = prev; f.Vel = -f.Vel * 0.5f; f.GoalT = 0;
+                    }
+                    foreach (var s in ActiveSprings)
+                    {
+                        if (s.Kind == 3) continue;
+                        float t, u;
+                        if (!M.SegInt(prev, f.P, s.A.P, s.B.P, out t, out u)) continue;
+                        float stick = s.Kind == 2 ? 1f : s.Kind == 1 ? 0.55f : 0.25f;
+                        if (!M.Chance(stick)) continue;
+                        f.Sp = s; f.St = u; f.StuckT = 0; break;
+                    }
+                }
+                else
+                {
+                    if (!f.Sp.Active) { f.Sp = null; if (f.Wrapped) f.Dead = true; continue; }
+                    f.P = V2.Lerp(f.Sp.A.P, f.Sp.B.P, f.St);
+                    f.StuckT += dt;
+                    if (!f.Wrapped)
+                    {
+                        f.Struggle -= dt;
+                        if (f.Struggle <= 0)
+                        {
+                            f.Struggle = M.R(0.05f, 0.3f);
+                            V2 kick = new V2(M.R(-2, 2), M.R(-2, 2));
+                            if (!f.Sp.A.Pinned && !f.Sp.A.Held) f.Sp.A.P += kick;
+                            if (!f.Sp.B.Pinned && !f.Sp.B.Held) f.Sp.B.P += kick;
+                        }
+                        if (f.StuckT > 30 && !f.Taken && !Online) { f.Sp = null; f.Vel = new V2(0, -120); f.GoalT = 0; }
+                    }
+                }
+            }
+        }
+
+        // ---------------- rendering
+        void Render()
+        {
+            Cv.BeginFrame();
+            for (int pass = 0; pass < 2; pass++)
+            {
+                Cv.Halo = pass == 0;
+                if (Cv.Halo && !HaloOn) continue;
+                DrawScene();
+            }
+            Cv.Halo = false;
+            if (hoverSpider || hoverSpring != null || dragSpider || dragNode != null) Cv.HitDisc(cursor, 12);
+            Cv.Present(Form.Handle);
+        }
+
+        void DrawScene()
+        {
+            uint sh = HaloOn ? cSilkHalo : 0, hh = HaloOn ? cHalo : 0;
+            foreach (var s in ActiveSprings)
+            {
+                uint c = s.Kind == 2 ? cSpiral : s.Kind == 3 ? cDrag : cSilk;
+                if (s == hoverSpring && !Cv.Halo) c = cHover;
+                Cv.Line(s.A.P, s.B.P, c, sh);
+                if (s.Wet > 0.04f && !Cv.Halo && s.Kind != 3) DrawBeads(s);
+            }
+            if (CastA != null)
+            {
+                V2 a = Sp.Spin, b = CastB.P; float e = M.Smooth(CastT);
+                V2 tip = V2.Lerp(a, b, e); V2 perp = (b - a).Norm().Right();
+                V2 prev = a;
+                for (int i = 1; i <= 12; i++)
+                {
+                    float s = i / 12f;
+                    V2 p = V2.Lerp(a, tip, s) + perp * ((float)Math.Sin(s * Math.PI * 2 + Time * 9) * 6 * (1 - e) * s);
+                    Cv.Line(prev, p, cSilk, sh); prev = p;
+                }
+            }
+            if (!Cv.Halo) DrawHusks();
+            foreach (var f in Flies) DrawFly(f, sh, hh);
+            Sp.Draw(Cv, cSpider, cDim, hh, cSilk, sh);
+            Sp.DrawExtras(Cv, cSpider, hh);
+            DrawHud();
+        }
+
+        void DrawFly(Fly f, uint sh, uint hh)
+        {
+            if (f.Dead) return;
+            float s = Math.Max(1f, Scale * 0.85f);
+            if (f.Wrapped)
+            {
+                float sc = (1 - f.Eat) * s; if (sc < 0.15f) return;
+                V2 d = f.Sp != null ? (f.Sp.B.P - f.Sp.A.P).Norm() : new V2(1, 0);
+                Cv.Ellipse(f.P, d, d.Right(), 4.5f * sc, 3f * sc, 10, cSilk, sh);
+                Cv.Line(f.P - d * (3 * sc) - d.Right() * (2 * sc), f.P + d * (3 * sc) + d.Right() * (2 * sc), cSilk, 0);
+                Cv.Line(f.P - d * (3 * sc) + d.Right() * (2 * sc), f.P + d * (3 * sc) - d.Right() * (2 * sc), cSilk, 0);
+                return;
+            }
+            V2 dir = f.Sp == null ? f.Vel.Norm() : new V2(0, 1);
+            if (dir.Len2 < 0.5f) dir = new V2(1, 0);
+            V2 pr = dir.Right();
+            if (f.Kind == "moth")
+            {
+                // a moth caught in silk: wings spread and fluttering
+                float open = f.Struggle < 0.06f ? 1f : 0.6f;
+                Cv.Ellipse(f.P, dir, pr, 3.2f * s, 1.4f * s, 8, cMothBody, hh);
+                for (int sd = -1; sd <= 1; sd += 2)
+                {
+                    V2 tip = f.P + pr * (sd * (3 + 4 * open) * s) - dir * (1.5f * s), back = f.P - dir * (4.5f * s) + pr * (sd * (1 + 3 * open) * s);
+                    Cv.Line(f.P + dir * (1.5f * s), tip, cMothWing, hh); Cv.Line(tip, back, cMothWing, hh);
+                }
+                if (f.Wrap > 0) { int n = (int)(f.Wrap * 7); for (int i = 0; i < n; i++) { V2 d = V2.FromAngle(i * 1.1f + f.Wrap * 3); Cv.Line(f.P - d * (5 * s), f.P + d * (5 * s), cSilk, 0); } }
+                return;
+            }
+            Cv.Ellipse(f.P - dir * (0.5f * s), dir, pr, 2.4f * s, 1.5f * s, 8, cFly, hh);
+            Cv.Dot(f.P + dir * (2.6f * s), cFly, hh);
+            float wa = f.Sp == null ? ((FrameNo & 1) == 0 ? 0.7f : 1.5f) : (f.Struggle < 0.06f ? 1.4f : 0.5f);
+            Cv.Line(f.P, f.P + (-dir).Rot(wa) * (4.5f * s), cWing, 0);
+            Cv.Line(f.P, f.P + (-dir).Rot(-wa) * (4.5f * s), cWing, 0);
+            if (f.Wrap > 0)
+            {
+                int n = (int)(f.Wrap * 6);
+                for (int i = 0; i < n; i++)
+                {
+                    V2 d = V2.FromAngle(i * 1.1f + f.Wrap * 3);
+                    Cv.Line(f.P - d * (4 * s), f.P + d * (4 * s), cSilk, 0);
+                }
+            }
+        }
+    }
+
+    static class Program
+    {
+        [STAThread]
+        static void Main(string[] args)
+        {
+            try { if (!Native.SetProcessDpiAwarenessContext(new IntPtr(-4))) Native.SetProcessDPIAware(); }
+            catch { try { Native.SetProcessDPIAware(); } catch { } }
+            string name = "Clawde"; int[] rgb = { 217, 119, 87 };   // Claude orange
+            for (int i = 0; i + 1 < args.Length; i++)
+            {
+                if (args[i] == "--name") name = args[++i];
+                else if (args[i] == "--color")
+                {
+                    var p = args[++i].Split(',');
+                    int r, gg, b;
+                    if (p.Length == 3 && int.TryParse(p[0], out r) && int.TryParse(p[1], out gg) && int.TryParse(p[2], out b)) rgb = new int[] { r, gg, b };
+                }
+            }
+            var safe = new StringBuilder(); foreach (char c in name) safe.Append(char.IsLetterOrDigit(c) ? c : '_');
+            M.LogName = "clawde_" + safe + ".log";
+            bool created;
+            using (var mtx = new Mutex(true, "Clawde_" + safe, out created))
+            {
+                if (!created) return;
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                Application.ThreadException += delegate (object s, ThreadExceptionEventArgs e) { M.Log(e.Exception.ToString()); };
+                var g = new Game(); g.Name = name; g.Rgb = rgb;
+                g.Start();
+                Application.Run(g.Form);
+            }
+        }
+    }
+}

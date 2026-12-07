@@ -1,0 +1,16 @@
+# Only the Clawde app is published: everything else in this folder stays local.
+/*
+!/.gitignore
+!/.github/
+!/README.md
+!/install.ps1
+!/update.ps1
+!/Arena/
+!/Clawde/
+
+# build output and runtime files
+*.exe
+*.pdb
+*.log
+*.flag
+clawde_memory_*.json

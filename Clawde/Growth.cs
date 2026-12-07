@@ -128,6 +128,7 @@ namespace DeskSpider
             sp.Limp = true; sp.Frozen = true;
             float t = 0;
             M.Log("MOULT: hanging still, the old skin splits");
+            g.Track("shedding my skin", () => State == "moult" ? t / 16f : -1);
             while (t < 16)
             {
                 if (sp.Interrupted) { sp.Limp = false; sp.Frozen = false; State = "hub"; yield break; }
@@ -143,6 +144,7 @@ namespace DeskSpider
             M.Log("MOULT: free of the old skin. Now stage " + g.Stage + (g.Stage >= Game.AdultStage ? " (adult)" : "") + ", soft and pale for a while");
             t = 0;
             State = "harden";
+            g.Track("new skin hardening", () => State == "harden" ? t / 8f : -1);
             sp.Limp = false;                                 // legs back under it, but it stays put a little while
             while (t < 8) { if (sp.Interrupted) break; t += g.Dt; yield return null; }   // let the new cuticle harden a little
             sp.Frozen = false;

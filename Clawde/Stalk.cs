@@ -107,6 +107,7 @@ namespace DeskSpider
             }
             f.Wrapped = true; f.Wrap = 1; sp.Wiggle = false;
             t = 0; float eatT = Math.Max(2.4f, (float)Rules.EatTime + 0.8f - wrapT) + (kind == "moth" ? 1.5f : 0);
+            g.Track("eating the " + kind, () => State == "feed" ? t / eatT : -1);
             while (t < eatT)
             {
                 if (sp.Interrupted) yield break;

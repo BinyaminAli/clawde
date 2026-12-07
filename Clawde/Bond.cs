@@ -79,6 +79,12 @@ namespace DeskSpider
             else if (st == "repair") doing = "mending the web";
             else if (Male != null) doing = "courting";
             else if (st == "day-retreat") doing = "resting";
+            else if (st == "dangle" || st == "climb") doing = "hanging around";
+            else if (st == "inspect" || st == "patrol" || st == "pluck") doing = "checking the web";
+            else if (st == "visit-sac" || st == "tend-sac" || st == "guard" || st == "egg-site" || st == "spin-sac") doing = "tending eggs";
+            else if (st == "groom") doing = "grooming";
+            else if (st == "decorate") doing = "decorating";
+            else if (st == "drink") doing = "drinking dew";
             else if (st == "wander") doing = "exploring";
             else doing = "waiting";
             string hunger = Energy < 30 ? "hungry" : Energy > 85 ? "full" : "fed";

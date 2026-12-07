@@ -125,7 +125,7 @@ namespace DeskSpider
                     }
                     else if (Male.RouteDone)
                     {
-                        if (V2.Dist(Male.Pos, mTarget.P) < 20 * Male.S) { ms = MCourt; mt = 0; mDecideT = M.R(12, 20); M.Log("MATE: the male reaches the edge of her web and starts plucking a courtship rhythm"); }
+                        if (V2.Dist(Male.Pos, mTarget.P) < 20 * Male.S) { ms = MCourt; mt = 0; mDecideT = M.R(12, 20); Track("courtship", () => Male != null && ms == MCourt && !mDecided ? mt / mDecideT : -1); M.Log("MATE: the male reaches the edge of her web and starts plucking a courtship rhythm"); }
                         else if (mTries > 4 || mt > 120) { M.Log("MATE: the male can't find a way onto her web"); MaleLeave(); }
                         else MaleGo(mTarget, 75);
                     }
@@ -161,7 +161,7 @@ namespace DeskSpider
                 case MEnter:
                     if (Male.RouteDone)
                     {
-                        if (V2.Dist(Male.Pos, mTarget.P) < 22 * Male.S || V2.Dist(Male.Pos, Sp.Pos) < 30 * Sp.S) { ms = MMate; mt = 0; M.Log("MATE: mating"); Think("romance...", 4); }
+                        if (V2.Dist(Male.Pos, mTarget.P) < 22 * Male.S || V2.Dist(Male.Pos, Sp.Pos) < 30 * Sp.S) { ms = MMate; mt = 0; M.Log("MATE: mating"); Track("mating", () => Male != null && ms == MMate ? mt / 22f : -1); }
                         else if (mTries > 3 || mt > 60) MaleLeave();
                         else MaleGo(mTarget, 40);
                     }

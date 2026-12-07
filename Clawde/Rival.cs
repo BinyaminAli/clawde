@@ -653,7 +653,7 @@ namespace DeskSpider
         // ---------------- HUD: condition bars while something is going on
         void DrawHud()
         {
-            bool tense = hoverSpider;
+            bool tense = false;                 // hovering shows the status card instead
             foreach (var r in Rivals.Values) if (Time - r.SeenT < 4 || Time - r.LastHitMeT < 4) tense = true;
             hudT = tense ? Math.Min(1, hudT + Dt * 4) : Math.Max(0, hudT - Dt * 1.5f);
             if (hudT <= 0 || Cv.Halo) return;
@@ -1131,6 +1131,7 @@ namespace DeskSpider
             if (best == null || bd > 450) yield break;
             yield return GoSurf(best, along, 80);
             float t = 0, stay = M.R(35, 90);
+            g.Track("napping", () => State == "day-retreat" ? t / stay : -1);
             while (t < stay && g.Light > 0.6f)
             {
                 if (sp.Interrupted || !Usable(w)) yield break;

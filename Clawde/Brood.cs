@@ -176,6 +176,7 @@ namespace DeskSpider
             var sac = g.NewSac(anchor, p, M.R(300, 600));
             sac.Build = 0;
             float t = 0, spin = M.R(18, 26);
+            g.Track("laying eggs", () => State == "spin-sac" ? t / spin : -1);
             while (t < spin)
             {
                 if (sp.Interrupted) { if (sac.Build < 0.5f) g.Sacs.Remove(sac); else sac.Build = 1; sp.Wiggle = false; yield break; }
@@ -189,6 +190,7 @@ namespace DeskSpider
             // back to her web early if she is hungry or feels prey hit it.
             State = "guard";
             t = 0; float guard = M.R(25, 45), next = M.R(3, 6);
+            g.Track("guarding my eggs", () => State == "guard" || State == "tend-sac" ? t / guard : -1);
             var seg = g.NearestSeg(sp.Pos, 14);
             while (t < guard)
             {

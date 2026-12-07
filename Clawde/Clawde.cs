@@ -1215,8 +1215,7 @@ namespace DeskSpider
                     string why = RenewReason(MyWeb);
                     if (why != null) { M.Log("WEB " + why); yield return TakeDown(MyWeb); continue; }
                     yield return HubLife();
-                    if (MyWeb != null && g.Light > 0.7f && M.Chance(0.3f)) { yield return DayRest(); continue; }
-                    if (MyWeb != null && M.Chance(0.7f)) yield return Wander();
+                    if (MyWeb != null) { yield return Outing(); if (MyWeb != null && !sp.Interrupted && M.Chance(0.4f)) yield return Outing(); }
                     continue;
                 }
                 if (MyWeb != null && MyWeb.Complete && Displaced(MyWeb) < 0.5f)
@@ -1348,6 +1347,7 @@ namespace DeskSpider
             }
             // frame
             State = "build-frame";
+            g.Track("building a web", () => BuildingWeb == w ? w.ActiveCount() / (float)Math.Max(1, w.Springs.Count) : -1);
             for (int j = 0; j < m; j++)
             {
                 if (!w.Verts[0].Pinned && !w.Verts[0].Active) { Abort(w); yield break; }
@@ -1444,7 +1444,8 @@ namespace DeskSpider
             var w = MyWeb;
             yield return GoNode(w.Hub, 60);
             if (!goOk) { if (!Usable(w)) MyWeb = null; yield break; }
-            float t = 0, leave = M.R(25, 70);
+            if (M.Chance(0.3f)) g.Think(g.Energy < 50 ? "so hungry..." : "waiting for flies");
+            float t = 0, leave = M.R(8, 22);
             while (true)
             {
                 if (!Usable(w)) { MyWeb = null; sp.HasUp = false; yield break; }
@@ -1526,7 +1527,7 @@ namespace DeskSpider
                 if (buzz != null) { sp.HasFocus = true; sp.Focus = buzz.Pos; } else sp.HasFocus = false;   // feels the wingbeats, turns its forelegs that way
                 if (fidgetT <= 0)
                 {
-                    fidgetT = M.R(3, 8);
+                    fidgetT = M.R(2, 5);
                     float r = M.R(0, 1);
                     if (r < 0.25f) hubFacing = -hubFacing;                                  // shifts its grip and turns round
                     else if (r < 0.5f)
@@ -1683,11 +1684,12 @@ namespace DeskSpider
                 yield return ClaimFly(f.NetId);
                 if (!claimOk) { f.Taken = false; f.Dead = true; yield break; }
             }
-            float t;
+            float t = 0;
             if (!larder)
             {
                 sp.LungeT = 0.25f;                                   // venomous bite first, then the wrap
                 float wrapT = f.Kind == "moth" ? 3.6f : 2.2f;
+                g.Track("wrapping the " + f.Kind, () => State == "hunt" && !f.Wrapped ? t / wrapT : -1);
                 t = 0;
                 while (t < wrapT)
                 {
@@ -1715,6 +1717,7 @@ namespace DeskSpider
                 if (sp.Interrupted) yield break;
             }
             float eatT = f.Kind == "moth" ? 6.5f : 4f;
+            g.Track("eating the " + f.Kind, () => State == "hunt" && !f.Dead ? t / eatT : -1);
             t = 0;
             while (t < eatT)
             {

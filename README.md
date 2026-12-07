@@ -7,7 +7,7 @@ A wireframe orb-weaver spider that lives on your Windows desktop. It walks along
 Open PowerShell and run:
 
 ```powershell
-irm https://raw.githubusercontent.com/OWNER/REPO/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/BinyaminAli/clawde/main/install.ps1 | iex
 ```
 
 The installer:
@@ -19,7 +19,7 @@ The installer:
 To also start it whenever you sign in:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/OWNER/REPO/main/install.ps1))) -Startup
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/BinyaminAli/clawde/main/install.ps1))) -Startup
 ```
 
 ## Update

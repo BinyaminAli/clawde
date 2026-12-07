@@ -2,10 +2,10 @@
 # Downloads the latest source from GitHub, compiles it with the C# compiler that ships with Windows (.NET Framework 4),
 # and installs it to %LOCALAPPDATA%\Clawde. Re-run it at any time to update; the spider's memory files are kept.
 #
-#   irm https://raw.githubusercontent.com/OWNER/REPO/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/BinyaminAli/clawde/main/install.ps1 | iex
 #
 param(
-    [string]$Repo = 'OWNER/REPO',
+    [string]$Repo = 'BinyaminAli/clawde',
     [string]$Branch = 'main',
     [switch]$Startup,        # also start Clawde when you sign in to Windows
     [switch]$NoLaunch,

@@ -304,7 +304,7 @@ namespace DeskSpider
     class Spring { public Node A, B; public float Rest; public int Kind; public bool Active, Broken, Repaired; public Web W; public int Id = -1; public float Wet; }
     // Kind: 0 frame, 1 radial, 2 capture spiral, 3 dragline
 
-    class Web
+    partial class Web
     {
         public List<Node> Nodes = new List<Node>();
         public List<Spring> Springs = new List<Spring>();
@@ -1222,7 +1222,7 @@ namespace DeskSpider
                 {
                     Node tp;
                     if (FindLoose(MyWeb, out tp) != null) { yield return CleanLoose(MyWeb); continue; }
-                    if (FindRepair(MyWeb) != null) { M.Log("hub torn out, rebuilding it"); yield return Repair(MyWeb); if (!Usable(MyWeb)) { g.Abandon(MyWeb); MyWeb = null; } continue; }
+                    if (MyWeb.Advanced ? NeedsRelay(MyWeb) : FindRepair(MyWeb) != null) { M.Log("hub torn out, rebuilding it"); yield return MyWeb.Advanced ? RepairAdvanced(MyWeb) : Repair(MyWeb); if (!Usable(MyWeb)) { g.Abandon(MyWeb); MyWeb = null; } continue; }
                 }
                 if (MyWeb != null) { g.Abandon(MyWeb); MyWeb = null; }
                 if (ForceBalloon || (g.Time > balloonCd && g.Rain < 0.05f && g.Light > 0.5f && M.Chance(g.Stage < Game.AdultStage ? 0.25f : 0.1f)))
@@ -1397,7 +1397,7 @@ namespace DeskSpider
             }
             for (int kk = 0; kk < nR; kk++)
             {
-                int k = (k0 + kk) % nR;
+                int k = w.Advanced ? RadialOrder(k0, kk, nR) : (k0 + kk) % nR;
                 if (laid[k]) continue;
                 if (!w.Verts[0].Pinned && !w.Verts[0].Active) { Abort(w); yield break; }
                 Node rk = w.RadEnd[k];
@@ -1412,6 +1412,7 @@ namespace DeskSpider
                 ActivateChain(w, w.Radials[k], w.Hub, rk, 0.95f);
             }
             w.Hub.Held = false;
+            if (w.Advanced) { yield return BuildHubAndAux(w); if (sp.Interrupted) yield break; }
             // capture spiral, laid from the outside in
             State = "build-spiral";
             Node cur = null;
@@ -1425,6 +1426,7 @@ namespace DeskSpider
                     if (sp.Interrupted) yield break;
                     if (!goOk) { if (g.Debug) M.Log("spiral skip"); continue; }
                 }
+                if (w.Advanced) EatAuxOutside(w, Math.Min(V2.Dist(s.A.P, w.Hub.P), V2.Dist(s.B.P, w.Hub.P)));
                 sp.LayFrom = s.A;
                 yield return Straight(Two(Waypoint.OnNode(s.A), Waypoint.OnNode(s.B)), 75);
                 sp.LayFrom = null;
@@ -1432,6 +1434,7 @@ namespace DeskSpider
                 w.Activate(s, 1.02f);
                 cur = s.B;
             }
+            if (w.Advanced) foreach (var a in w.Aux) g.EatSilk(a);      // the last of the scaffolding
             w.Building = false; w.Complete = true; BuildingWeb = null; w.BuiltT = g.Time;
             foreach (var nd in w.Nodes) if (nd.Active || nd.Pinned) { nd.Home = nd.P; nd.HasHome = true; }
             if (Usable(w)) MyWeb = w;
@@ -1495,10 +1498,10 @@ namespace DeskSpider
                         State = "hub";
                         continue;
                     }
-                    if (FindRepair(w) != null)
+                    if (w.Advanced ? NeedsRelay(w) : FindRepair(w) != null)
                     {
                         sp.HasUp = false;
-                        yield return Repair(w);
+                        yield return w.Advanced ? RepairAdvanced(w) : Repair(w);
                         if (sp.Interrupted) yield break;
                         yield return GoNode(w.Hub, 70);
                         if (!goOk) yield break;
@@ -1913,6 +1916,14 @@ namespace DeskSpider
             menu.Items.Add("Summon a wasp", null, delegate { Send(new Dictionary<string, object> { { "type", "spawn_creature" }, { "kind", "wasp" } }); });
             menu.Items.Add("Release a fly", null, delegate { if (Online) Send(new Dictionary<string, object> { { "type", "spawn_fly" } }); else SpawnFly(); });
             menu.Items.Add("Release 10 flies", null, delegate { ReleaseFlies(10); });
+            var styleMenu = new ToolStripMenuItem("Web style");
+            var advItem = new ToolStripMenuItem("Advanced (realistic orb)") { Checked = !LegacyWebs };
+            var legItem = new ToolStripMenuItem("Legacy (original)") { Checked = LegacyWebs };
+            advItem.Click += delegate { LegacyWebs = false; advItem.Checked = true; legItem.Checked = false; SaveSelf(); M.Log("web style: advanced (next web)"); Notify("The next web will be an advanced orb."); };
+            legItem.Click += delegate { LegacyWebs = true; advItem.Checked = false; legItem.Checked = true; SaveSelf(); M.Log("web style: legacy (next web)"); Notify("The next web will use the original design."); };
+            styleMenu.DropDownItems.Add(advItem); styleMenu.DropDownItems.Add(legItem);
+            styleMenu.DropDownOpening += delegate { advItem.Checked = !LegacyWebs; legItem.Checked = LegacyWebs; };
+            menu.Items.Add(styleMenu);
             var thoughtsItem = new ToolStripMenuItem("Show thoughts") { Checked = true, CheckOnClick = true };
             thoughtsItem.CheckedChanged += delegate { ShowThoughts = thoughtsItem.Checked; };
             menu.Items.Add(thoughtsItem);
@@ -2517,7 +2528,7 @@ namespace DeskSpider
                     float la = V2.Dist(B, C), lb = V2.Dist(A, C), lc = V2.Dist(A, B);
                     V2 inc = (A * la + B * lb + C * lc) / (la + lb + lc);
                     V2 hub = V2.Lerp(inc, (A + B + C) / 3f, 0.5f);
-                    var w = MakeWeb(poly, new IntPtr[] { h.Hwnd, h.Hwnd, v.Hwnd }, new int[] { h.Side, h.Side, v.Side },
+                    var w = Design(poly, new IntPtr[] { h.Hwnd, h.Hwnd, v.Hwnd }, new int[] { h.Side, h.Side, v.Side },
                         new bool[] { true, false, true }, new IntPtr[] { h.Hwnd, IntPtr.Zero, v.Hwnd }, new int[] { h.Side, 0, v.Side }, hub);
                     float sc = 4 + (h.Hwnd != IntPtr.Zero || v.Hwnd != IntPtr.Zero ? 2f : 0);
                     cands.Add(w); scores.Add(sc / (1 + V2.Dist(sp.Pos, hub) / 900));
@@ -2534,7 +2545,7 @@ namespace DeskSpider
                         float cx = M.R(lo + hw, hi - hw);
                         var poly = new V2[] { new V2(cx - hw, h.C), new V2(cx + hw, h.C), new V2(cx + hw, f.C), new V2(cx - hw, f.C) };
                         if (!RegionFree(poly)) continue;
-                        var w = MakeWeb(poly, new IntPtr[] { h.Hwnd, h.Hwnd, f.Hwnd, f.Hwnd }, new int[] { h.Side, h.Side, f.Side, f.Side },
+                        var w = Design(poly, new IntPtr[] { h.Hwnd, h.Hwnd, f.Hwnd, f.Hwnd }, new int[] { h.Side, h.Side, f.Side, f.Side },
                             new bool[] { true, false, true, false }, new IntPtr[] { h.Hwnd, IntPtr.Zero, f.Hwnd, IntPtr.Zero }, new int[] { h.Side, 0, f.Side, 0 },
                             new V2(cx, h.C + D * 0.45f));
                         float sc = 0.4f + (h.Hwnd != IntPtr.Zero && f.Hwnd != IntPtr.Zero ? 0.6f : 0);
@@ -2555,7 +2566,7 @@ namespace DeskSpider
                     float cy = M.R(lo + hh, hi - hh);
                     var poly = new V2[] { new V2(l.C, cy - hh), new V2(r.C, cy - hh), new V2(r.C, cy + hh), new V2(l.C, cy + hh) };
                     if (!RegionFree(poly)) continue;
-                    var w = MakeWeb(new V2[] { poly[3], poly[0], poly[1], poly[2] },
+                    var w = Design(new V2[] { poly[3], poly[0], poly[1], poly[2] },
                         new IntPtr[] { l.Hwnd, l.Hwnd, r.Hwnd, r.Hwnd }, new int[] { l.Side, l.Side, r.Side, r.Side },
                         new bool[] { true, false, true, false }, new IntPtr[] { l.Hwnd, IntPtr.Zero, r.Hwnd, IntPtr.Zero }, new int[] { l.Side, 0, r.Side, 0 },
                         new V2((l.C + r.C) / 2f, cy));

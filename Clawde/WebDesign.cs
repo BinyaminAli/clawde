@@ -1,0 +1,340 @@
+// Advanced orb design and repair. The original design (MakeWeb / Repair) is kept as "legacy webs".
+//
+// Design, following real araneid orbs:
+//  - the hub sits above the centre, so the lower half is larger (spiders run down faster than up);
+//  - radials are spaced by length: denser where they are long, so the gaps at the rim stay even;
+//  - a tight non-sticky hub mesh, then an open free zone, then the sticky capture spiral;
+//  - a widely spaced temporary (auxiliary) spiral laid inside-out as scaffolding, eaten as the sticky
+//    spiral is laid outside-in;
+//  - sticky rows follow the frame's shape, so where the web is taller below the hub the thread swings
+//    back and forth in turn-backs instead of completing loops.
+// Repair rebuilds in construction order: frame, then each broken radial from the hub outward (fallen pieces put
+// back where they were), then the hub mesh, then the sticky spiral outside-in. Repaired strands replace the broken
+// ones in the web's structure, so the web is whole again afterwards.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using SpiderShared;
+
+namespace DeskSpider
+{
+    partial class Web
+    {
+        public bool Advanced;
+        public List<Spring> HubLoops = new List<Spring>(), Aux = new List<Spring>();
+    }
+
+    partial class Game
+    {
+        public bool LegacyWebs;
+
+        Web Design(V2[] V, IntPtr[] vh, int[] vs, bool[] surf, IntPtr[] eh, int[] es, V2 hub)
+        {
+            return LegacyWebs ? MakeWeb(V, vh, vs, surf, eh, es, hub) : MakeWebAdvanced(V, vh, vs, surf, eh, es, hub);
+        }
+
+        static float RayToPoly(V2 o, V2 dir, V2[] V, out int edge, out float u)
+        {
+            float best = float.MaxValue; edge = -1; u = 0; int m = V.Length;
+            for (int j = 0; j < m; j++)
+            {
+                float t, uu;
+                if (M.SegInt(o, o + dir * 4000, V[j], V[(j + 1) % m], out t, out uu) && t < best) { best = t; edge = j; u = uu; }
+            }
+            return best == float.MaxValue ? -1 : best * 4000;
+        }
+
+        Web MakeWebAdvanced(V2[] V, IntPtr[] vh, int[] vs, bool[] surf, IntPtr[] eh, int[] es, V2 hub0)
+        {
+            var w = new Web(); w.Advanced = true; int m = V.Length;
+            // hub raised toward the top of the frame
+            float top = float.MaxValue, bot = float.MinValue; foreach (var p in V) { top = Math.Min(top, p.Y); bot = Math.Max(bot, p.Y); }
+            V2 hub = new V2(hub0.X, hub0.Y - (hub0.Y - top) * 0.28f);
+            if (!InPoly(V, hub) || hub.Y - top < 30) hub = hub0;
+
+            w.Verts = new List<Node>();
+            for (int i = 0; i < m; i++) { var nd = w.AddNode(V[i]); nd.Pinned = true; nd.Hwnd = vh[i]; nd.Side = vs[i]; w.Verts.Add(nd); }
+            w.SurfEdge = surf; w.Frame = new List<Spring>[m];
+            w.Hub = w.AddNode(hub);
+
+            // radial directions: equal shares of rim length, so long (lower) radials are packed closer
+            const int S = 360;
+            var L = new float[S]; float total = 0, maxR = 0;
+            for (int i = 0; i < S; i++)
+            {
+                int e; float u; L[i] = Math.Max(0, RayToPoly(hub, V2.FromAngle(i * 6.2832f / S), V, out e, out u));
+                total += L[i]; maxR = Math.Max(maxR, L[i]);
+            }
+            float rim = total * 6.2832f / S;
+            int N = (int)M.Clamp(rim / 30f, 14, 30);
+            var ang = new List<float>();
+            float step = total / N, acc = M.R(0, step), run = 0;
+            for (int i = 0; i < S && ang.Count < N; i++)
+            {
+                run += L[i];
+                while (run >= acc && ang.Count < N) { ang.Add((i + M.R(-0.3f, 0.3f)) * 6.2832f / S); acc += step; }
+            }
+            N = ang.Count;
+            var hitEdge = new int[N]; var hitU = new float[N]; var hitP = new V2[N]; var ok = new bool[N]; var len = new float[N]; var dirs = new V2[N];
+            for (int k = 0; k < N; k++)
+            {
+                dirs[k] = V2.FromAngle(ang[k]);
+                float d = RayToPoly(hub, dirs[k], V, out hitEdge[k], out hitU[k]);
+                ok[k] = d > 30; len[k] = d; hitP[k] = hub + dirs[k] * d;
+            }
+
+            // frame (as in the original design), with the radial anchor points threaded onto it
+            var radEnd = new Node[N];
+            for (int j = 0; j < m; j++)
+            {
+                var ks = new List<int>();
+                for (int k = 0; k < N; k++) if (ok[k] && hitEdge[k] == j) ks.Add(k);
+                ks.Sort(delegate (int x, int y) { return hitU[x].CompareTo(hitU[y]); });
+                if (surf[j])
+                {
+                    foreach (int k in ks) { var nd = w.AddNode(hitP[k]); nd.Pinned = true; nd.Hwnd = eh[j]; nd.Side = es[j]; radEnd[k] = nd; }
+                    continue;
+                }
+                var chain = new List<Node>(); var us = new List<float>();
+                chain.Add(w.Verts[j]); us.Add(0);
+                foreach (int k in ks) { var nd = w.AddNode(hitP[k]); nd.U = hitU[k]; radEnd[k] = nd; chain.Add(nd); us.Add(hitU[k]); }
+                chain.Add(w.Verts[(j + 1) % m]); us.Add(1);
+                float elen = V2.Dist(V[j], V[(j + 1) % m]);
+                var springs = new List<Spring>();
+                for (int c = 0; c < chain.Count - 1; c++)
+                {
+                    float u0 = us[c], u1 = us[c + 1];
+                    int n = Math.Max(1, (int)Math.Ceiling((u1 - u0) * elen / 22f));
+                    Node prev = chain[c];
+                    for (int q = 1; q < n; q++)
+                    {
+                        float uu = u0 + (u1 - u0) * q / n;
+                        var nd = w.AddNode(V2.Lerp(V[j], V[(j + 1) % m], uu)); nd.U = uu;
+                        springs.Add(w.AddSpring(prev, nd, 0)); prev = nd;
+                    }
+                    springs.Add(w.AddSpring(prev, chain[c + 1], 0));
+                }
+                w.Frame[j] = springs;
+            }
+
+            // where each kind of thread crosses each radial
+            float spc = M.Clamp(maxR / 17f, 6.5f, 10f), stickyMin = 24, auxSpc = spc * 3.3f;
+            // the outline the capture rows follow: an egg fitted inside the frame (its own radius up, down, left and
+            // right of the hub), clipped by the frame. Corners beyond it stay open, crossed only by radials.
+            int eE; float uE;
+            float rxR = Math.Max(20, RayToPoly(hub, new V2(1, 0), V, out eE, out uE)), rxL = Math.Max(20, RayToPoly(hub, new V2(-1, 0), V, out eE, out uE));
+            float ryD = Math.Max(20, RayToPoly(hub, new V2(0, 1), V, out eE, out uE)), ryU = Math.Max(20, RayToPoly(hub, new V2(0, -1), V, out eE, out uE));
+            Func<V2, float> egg = delegate (V2 d) {
+                float rx = d.X >= 0 ? rxR : rxL, ry = d.Y >= 0 ? ryD : ryU;
+                return 1f / (float)Math.Sqrt(d.X * d.X / (rx * rx) + d.Y * d.Y / (ry * ry));
+            };
+            float[] hubR = { 5, 8.5f, 12 };
+            var hubNode = new Dictionary<long, Node>(); var auxNode = new Dictionary<long, Node>(); var stickNode = new Dictionary<long, Node>();
+            var radIdx = new List<int>();
+            for (int k = 0; k < N; k++)
+            {
+                if (!ok[k] || radEnd[k] == null) continue;
+                float Lk = len[k], margin = M.Clamp(Lk * 0.06f, 6, 14), outline = Math.Min(Lk, egg(dirs[k]) * 1.04f) - margin;
+                var marks = new List<KeyValuePair<float, long>>();     // radius -> tag (kind*1e6 + index)
+                for (int h = 0; h < hubR.Length; h++) if (hubR[h] < Lk * 0.5f) marks.Add(new KeyValuePair<float, long>(hubR[h], 0 * 1000000L + h));
+                for (int i = 0; ; i++)
+                {
+                    float r = outline - spc * (i + (float)k / N);      // rows evenly spaced along every radial
+                    if (r < stickyMin) break;
+                    marks.Add(new KeyValuePair<float, long>(r, 2 * 1000000L + i));
+                }
+                for (int j = 0; ; j++)
+                {
+                    float r = stickyMin - 2 + auxSpc * (j + (float)k / N);
+                    if (r > outline - 4) break;
+                    marks.Add(new KeyValuePair<float, long>(r, 1 * 1000000L + j));
+                }
+                marks.Sort(delegate (KeyValuePair<float, long> a, KeyValuePair<float, long> b) { return a.Key.CompareTo(b.Key); });
+                var chainN = new List<Node>(); var rad = new List<float>();
+                chainN.Add(w.Hub); rad.Add(0);
+                float lastR = 0;
+                foreach (var mk in marks)
+                {
+                    float r = mk.Key; if (r - lastR < 2.5f) r = lastR + 2.5f;      // keep crossings apart
+                    if (r > Lk - 3) continue;
+                    var nd = w.AddNode(hub + dirs[k] * r); nd.U = r / Lk;
+                    long kind = mk.Value / 1000000L, idx = mk.Value % 1000000L, key = idx * 64 + k;
+                    if (kind == 0) hubNode[key] = nd; else if (kind == 1) auxNode[key] = nd; else stickNode[key] = nd;
+                    chainN.Add(nd); rad.Add(r); lastR = r;
+                }
+                chainN.Add(radEnd[k]); rad.Add(Lk);
+                var springs = new List<Spring>();
+                for (int c = 0; c < chainN.Count - 1; c++)
+                {
+                    float gap = rad[c + 1] - rad[c];
+                    int n = Math.Max(1, (int)Math.Ceiling(gap / 22f));
+                    Node prev = chainN[c];
+                    for (int q = 1; q < n; q++)
+                    {
+                        float rr = rad[c] + gap * q / n;
+                        var nd = w.AddNode(hub + dirs[k] * rr); nd.U = rr / Lk;
+                        springs.Add(w.AddSpring(prev, nd, 1)); prev = nd;
+                    }
+                    springs.Add(w.AddSpring(prev, chainN[c + 1], 1));
+                }
+                w.RadEnd.Add(radEnd[k]); w.Radials.Add(springs); radIdx.Add(k);
+            }
+            Func<Dictionary<long, Node>, int, int, Node> at = delegate (Dictionary<long, Node> d, int idx, int k) { Node n; return d.TryGetValue((long)idx * 64 + k, out n) ? n : null; };
+
+            // hub mesh: closed loops round the hub
+            for (int h = 0; h < hubR.Length; h++)
+                for (int k = 0; k < N; k++)
+                {
+                    Node a = at(hubNode, h, k), b = at(hubNode, h, (k + 1) % N);
+                    if (a != null && b != null) w.HubLoops.Add(w.AddSpring(a, b, 1));
+                }
+            // auxiliary spiral, inside out
+            for (int j = 0; j < 200; j++)
+            {
+                bool any = false;
+                for (int k = 0; k < N; k++)
+                {
+                    Node a = at(auxNode, j, k), b = k < N - 1 ? at(auxNode, j, k + 1) : at(auxNode, j + 1, 0);
+                    if (a != null) any = true;
+                    if (a != null && b != null) w.Aux.Add(w.AddSpring(a, b, 1));
+                }
+                if (!any) break;
+            }
+            // sticky spiral, outside in, ring by ring; partial rings are swung back and forth (turn-backs)
+            var spl = new List<Spring>(); bool forward = true;
+            for (int i = 0; i < 400; i++)
+            {
+                var segOk = new bool[N]; int cnt = 0; bool anyNode = false;
+                for (int k = 0; k < N; k++)
+                {
+                    Node a = at(stickNode, i, k), b = k < N - 1 ? at(stickNode, i, k + 1) : at(stickNode, i + 1, 0);
+                    if (a != null) anyNode = true;
+                    segOk[k] = a != null && b != null; if (segOk[k]) cnt++;
+                }
+                if (!anyNode) break;
+                if (cnt == 0) continue;
+                // runs of consecutive segments (circular)
+                int start = 0; if (cnt < N) { while (segOk[start]) start = (start + 1) % N; }
+                var runs = new List<List<int>>(); List<int> cur = null;
+                for (int q = 0; q < N; q++)
+                {
+                    int k = (start + q) % N;
+                    if (segOk[k]) { if (cur == null) { cur = new List<int>(); runs.Add(cur); } cur.Add(k); } else cur = null;
+                }
+                foreach (var r in runs)
+                {
+                    if (cnt == N || forward)
+                        foreach (int k in r) spl.Add(w.AddSpring(at(stickNode, i, k), k < N - 1 ? at(stickNode, i, k + 1) : at(stickNode, i + 1, 0), 2));
+                    else
+                        for (int q = r.Count - 1; q >= 0; q--) { int k = r[q]; spl.Add(w.AddSpring(k < N - 1 ? at(stickNode, i, k + 1) : at(stickNode, i + 1, 0), at(stickNode, i, k), 2)); }
+                }
+                if (cnt < N) forward = !forward;
+            }
+            w.Spiral = spl;
+            return w;
+        }
+    }
+
+    partial class Brain
+    {
+        // radials laid alternately on opposite sides, keeping the hub balanced
+        static int RadialOrder(int k0, int kk, int n) { return kk % 2 == 0 ? (k0 + kk / 2) % n : (k0 + (n + 1) / 2 + kk / 2) % n; }
+
+        IEnumerator BuildHubAndAux(Web w)
+        {
+            State = "build-hub";
+            foreach (var s in w.HubLoops)
+            {
+                if (sp.Interrupted) yield break;
+                if (s.Broken || !s.A.Active || !s.B.Active) continue;
+                yield return GoNode(s.A, 60);
+                if (sp.Interrupted) yield break;
+                if (!goOk) continue;
+                sp.LayFrom = s.A; yield return Straight(Two(Waypoint.OnNode(s.A), Waypoint.OnNode(s.B)), 45); sp.LayFrom = null;
+                if (sp.Interrupted) yield break;
+                w.Activate(s, 0.97f);
+            }
+            State = "build-aux";
+            foreach (var s in w.Aux)
+            {
+                if (sp.Interrupted) yield break;
+                if (s.Broken || !s.A.Active || !s.B.Active) continue;
+                yield return GoNode(s.A, 85);
+                if (sp.Interrupted) yield break;
+                if (!goOk) continue;
+                sp.LayFrom = s.A; yield return Straight(Two(Waypoint.OnNode(s.A), Waypoint.OnNode(s.B)), 85); sp.LayFrom = null;
+                if (sp.Interrupted) yield break;
+                w.Activate(s, 0.98f);
+            }
+        }
+
+        // while laying the sticky spiral: the scaffold outside the current row is no longer needed, eat it
+        void EatAuxOutside(Web w, float r)
+        {
+            foreach (var a in w.Aux)
+                if (a.Active && V2.Dist(a.A.P, w.Hub.P) > r + 3 && V2.Dist(a.B.P, w.Hub.P) > r + 3 && V2.Dist((a.A.P + a.B.P) * 0.5f, sp.Pos) < 60 * sp.S)
+                    g.EatSilk(a);
+        }
+
+        // ---------------- repair, the way it was built
+        public bool NeedsRelay(Web w)
+        {
+            if (w.Frame != null) foreach (var l in w.Frame) if (l != null) foreach (var s in l) if (s.Broken && !s.Repaired) return true;
+            foreach (var l in w.Radials) foreach (var s in l) if (s.Broken && !s.Repaired) return true;
+            foreach (var s in w.HubLoops) if (s.Broken && !s.Repaired) return true;
+            foreach (var s in w.Spiral) if (s.Broken && !s.Repaired) return true;
+            return false;
+        }
+
+        IEnumerator RepairAdvanced(Web w)
+        {
+            State = "repair";
+            var lists = new List<List<Spring>>();
+            if (w.Frame != null) foreach (var l in w.Frame) if (l != null) lists.Add(l);
+            foreach (var l in w.Radials) lists.Add(l);          // each radial from the hub outward
+            lists.Add(w.HubLoops);
+            lists.Add(w.Spiral);                               // outside in
+            int total = 0, done = 0;
+            foreach (var l in lists) foreach (var s in l) if (s.Broken && !s.Repaired) total++;
+            if (total == 0) yield break;
+            M.Log("REPAIR: " + total + " broken strands; rebuilding frame, then spokes, then spiral");
+            g.Track("mending the web", () => State == "repair" ? done / (float)Math.Max(1, total) : -1);
+            foreach (var l in lists)
+                for (int i = 0; i < l.Count; i++)
+                {
+                    if (!l[i].Broken || l[i].Repaired) continue;
+                    yield return Relay(w, l, i);
+                    if (sp.Interrupted) yield break;
+                    done++;
+                }
+            M.Log("REPAIR: done, the web is whole again");
+            g.Think("good as new");
+        }
+
+        IEnumerator Relay(Web w, List<Spring> list, int idx)
+        {
+            var b = list[idx];
+            var anch = g.AnchoredSet(); V2 sh = Shift(w);
+            Node a = b.A, c = b.B;
+            bool aOk = Good(a, anch, sh), cOk = Good(c, anch, sh);
+            if (!aOk && cOk) { var t = a; a = c; c = t; bool x = aOk; aOk = cOk; cOk = x; }
+            if (!aOk) { b.Repaired = true; yield break; }      // nothing solid to tie from: give this one up
+            if (!cOk && !c.HasHome) { b.Repaired = true; yield break; }
+            yield return GoNode(a, 85);
+            if (sp.Interrupted) yield break;
+            if (!goOk) { b.Repaired = true; yield break; }
+            // a fallen or sagging end is carried back to where it belongs before the strand is tied
+            bool restore = !cOk && !c.Pinned;
+            if (restore) { c.P = c.Home + sh; c.PP = c.P; }
+            sp.LayFrom = a;
+            yield return Straight(Two(Waypoint.OnNode(a), Waypoint.OnNode(c)), 70);
+            sp.LayFrom = null;
+            if (sp.Interrupted) yield break;
+            if (restore) c.RestoredT = g.Time;
+            var ns = w.AddSpring(a, c, b.Kind);
+            w.Activate(ns, b.Kind == 2 ? 1.02f : 0.97f);
+            b.Repaired = true; list[idx] = ns;
+            g.RebuildActiveNow();
+        }
+    }
+}

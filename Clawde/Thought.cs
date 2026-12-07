@@ -30,7 +30,7 @@ namespace DeskSpider
             { "egg-site", "need a safe spot" }, { "spin-sac", "laying eggs" }, { "guard", "guarding my eggs" },
             { "tend-sac", "more silk for the sac" }, { "greet", "hello, hand" }, { "clear-site", "tidying old silk" },
             { "cleanup", "eating loose silk" }, { "takedown", "time for a new web" },
-            { "dangle", "hanging around" }, { "climb", "back up i go" }, { "inspect", "checking the frame" }, { "visit-sac", "off to see my eggs" },
+            { "dangle", "hanging around" }, { "build-hub", "weaving the hub" }, { "build-aux", "scaffolding" }, { "climb", "back up i go" }, { "inspect", "checking the frame" }, { "visit-sac", "off to see my eggs" },
         };
         static readonly HashSet<string> quietStates = new HashSet<string> { "hub", "init", "twitch", "turn", "build-goto" };
 

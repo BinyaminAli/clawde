@@ -17,6 +17,24 @@ namespace DeskSpider
         public V2 CursorPos { get { return fakeLoomT > 0 ? fakeC : tickleT > 0 ? tickleC + tickleDir * (float)Math.Sin(Time * 9) * 5 : cursor; } }
         public V2 CursorVel { get { return fakeLoomT > 0 ? fakeV : tickleT > 0 ? tickleDir * (float)Math.Cos(Time * 9) * 45 : cursorVel; } }
         float tickleT; V2 tickleC, tickleDir;
+        public float Gossamer; public V2 BalloonDir;
+        void DrawGossamer(uint sh)
+        {
+            // fine threads streaming up and downwind from the spinnerets
+            V2 o = Sp.Pos;
+            for (int k = 0; k < 5; k++)
+            {
+                V2 d = new V2(BalloonDir.X * (0.6f + 0.25f * k), -1).Norm();
+                float len = Gossamer * (70 + 28 * k); V2 perp = d.Right(), prev = o;
+                for (int i = 1; i <= 8; i++)
+                {
+                    float s = i / 8f;
+                    V2 q = o + d * (len * s) + perp * ((float)Math.Sin(s * 5 + Time * (3 + k) + k) * 4 * s);
+
+                    Cv.Line(prev, q, cDrag, sh); prev = q;
+                }
+            }
+        }
         // debug: loom_<name>.flag swoops a phantom cursor at the spider
         float fakeLoomT, loomCheckT, carryT; V2 fakeC, fakeV, carryFrom, carryTo;
         void FakeLoom(float dt)
@@ -38,6 +56,8 @@ namespace DeskSpider
                 var cand = new List<Spring>(); foreach (var s in Br.MyWeb.Springs) if (s.Active && s.Kind == 2) cand.Add(s);
                 if (cand.Count > 0) { var s = cand[M.Rng.Next(cand.Count)]; tickleC = V2.Lerp(s.A.P, s.B.P, 0.5f); tickleDir = (s.B.P - s.A.P).Norm(); tickleT = 4; M.Log("debug: phantom cursor rubbing the web"); }
             }
+            string blf = System.IO.Path.Combine(BaseDir, "balloon_" + Name + ".flag");
+            if (System.IO.File.Exists(blf)) { try { System.IO.File.Delete(blf); } catch { } M.Log("debug: go ballooning"); if (Br.MyWeb != null) { Abandon(Br.MyWeb); } Br.ForceBalloon = true; Br.Restart(); }
             string kf = System.IO.Path.Combine(BaseDir, "carry_" + Name + ".flag");
             if (System.IO.File.Exists(kf) && carryT <= 0)
             {

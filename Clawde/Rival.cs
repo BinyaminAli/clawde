@@ -1071,6 +1071,48 @@ namespace DeskSpider
             }
         }
 
+        // ---------------- ballooning: climb to a high ledge, tiptoe into the breeze, pay out gossamer and let the wind carry it off
+        IEnumerator Balloon()
+        {
+            State = "balloon-climb";
+            Seg best = null; float bd = float.MaxValue, along = 0;
+            foreach (var s in g.World.Segs)
+            {
+                if (!s.Hz || s.N.Y > -0.5f || s.Len < 60) continue;            // the top of a window: open sky above
+                float a = M.Clamp(s.Along(sp.Pos), s.A + 15, s.B - 15);
+                float d = V2.Dist(s.At(a), sp.Pos);
+                if (d < bd) { bd = d; best = s; along = a; }
+            }
+            if (best == null || bd > 700) yield break;
+            yield return GoSurf(best, along, 90);
+            if (sp.Interrupted || !goOk) yield break;
+            State = "balloon-tiptoe"; M.Log("tiptoeing on a ledge, testing the breeze");
+            float dir = Math.Abs(g.Wind) > 1 ? Math.Sign(g.Wind) : (M.Chance(0.5f) ? 1 : -1);
+            g.BalloonDir = new V2(dir, 0);
+            Halt(); sp.Frozen = true;
+            float t = 0, tip = M.R(3, 6);
+            while (t < tip) { if (sp.Interrupted) { sp.Frozen = false; g.Gossamer = 0; yield break; } g.Gossamer = 0.8f * t / tip; t += g.Dt; yield return null; }
+            sp.Frozen = false;
+            if (g.Rain > 0.1f || M.Chance(0.2f)) { M.Log("the breeze wasn't right, reeling the threads back in"); g.Gossamer = 0; yield break; }
+            if (MyWeb != null) { g.Abandon(MyWeb); MyWeb = null; }
+            State = "balloon"; M.Log("ballooning away on the breeze");
+            sp.StartGrab(); sp.Interrupted = false; sp.Balloon = true; sp.GrabTarget = sp.Pos;
+            float fly = M.R(6, 14); t = 0; V2 p = sp.Pos; var V = g.World.V;
+            while (t < fly && sp.Mode == SMode.Grab && !g.MouseBusy)
+            {
+                float vx = dir * (55 + 30 * (float)Math.Sin(t * 0.7f)), vy = -30 + 60 * t / fly + 15 * (float)Math.Sin(t * 1.3f);
+                p = p + new V2(vx, vy) * g.Dt;
+                p = new V2(M.Clamp(p.X, V.L + 20, V.R - 20), M.Clamp(p.Y, V.T + 20, V.B - 40));
+                sp.GrabTarget = p; g.Gossamer = 1;
+                t += g.Dt; yield return null;
+            }
+            sp.Balloon = false; g.Gossamer = 0;
+            if (sp.Mode == SMode.Grab && !g.MouseBusy) sp.Release(new V2(dir * 30, 20));
+            g.DisplacedT = g.Time;
+            M.Log("drifted down somewhere new");
+            yield return Wait(1.5f);
+        }
+
         // ---------------- day rhythm: by day an orb weaver waits in a sheltered retreat, feeling its web for prey
         IEnumerator DayRest()
         {

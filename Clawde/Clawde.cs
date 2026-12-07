@@ -291,7 +291,7 @@ namespace DeskSpider
         public List<Node> Nodes = new List<Node>();
         public List<Spring> Springs = new List<Spring>();
         public Node Hub; public bool Complete, Damaged, Building, Dragline; public float Age, Life = -1;
-        public float BuiltT = -1, LastCatchT = -1, DecayT, Idle; public int Catches; public bool Abandoned; public float Tenure = M.R(900, 2400);
+        public float BuiltT = -1, LastCatchT = -1, DecayT, Idle; public List<V2> Deco; public int DecoN; public int Catches; public bool Abandoned; public float Tenure = M.R(900, 2400);
         public string NetId; public int NextSid;
         public List<Node> Verts; public bool[] SurfEdge; public List<Spring>[] Frame;
         public List<Node> RadEnd = new List<Node>(); public List<List<Spring>> Radials = new List<List<Spring>>();
@@ -361,7 +361,7 @@ namespace DeskSpider
         public bool Rope; public V2 RopeP; public IntPtr RopeH; public int RopeSide; public Node RopeNode; public float RopeLen; public int RopeMode;
         public bool RouteDrop; float settle, unsupported, anchorCheck, payoutExtra, time;
         public bool Interrupted; public Node LayFrom; public bool HasUp; public V2 UpOverride; public bool HasFocus; public V2 Focus;
-        public V2 GrabTarget; public bool Wiggle; public float PauseT; public bool ClimbBack;
+        public V2 GrabTarget; public bool Wiggle; public float PauseT; public bool ClimbBack, Balloon;
 
         public float H0 { get { return 10 * S; } }
         public V2 F { get { return U.Right() * Facing; } }
@@ -778,7 +778,7 @@ namespace DeskSpider
                 }
                 if (!L.Planted && !L.Stepping && !focusLeg && !(L.Twitch > 0 && Mode == SMode.Walk))
                 {
-                    float flail = Limp ? 0.03f : Mode == SMode.Grab ? 1f : (Mode == SMode.Fall ? 0.5f : 0.15f);
+                    float flail = Limp ? 0.03f : Balloon ? 0.05f : Mode == SMode.Grab ? 1f : (Mode == SMode.Fall ? 0.5f : 0.15f);
                     V2 dT = L.Hip + (T - L.Hip) * (Mode == SMode.Walk ? 0.75f : 0.6f);
                     if (Limp) { L.Planted = false; dT = L.Hip + (Pos - L.Hip) * 0.15f + F * (L.RestF * 0.25f) - U * (6 * S); }
                     dT += U.Right() * ((float)Math.Sin(time * 17 + i * 1.7f) * 3.5f * S * flail) + U * ((float)Math.Cos(time * 13 + i * 2.3f) * 3 * S * flail);
@@ -1042,7 +1042,7 @@ namespace DeskSpider
         Stack<IEnumerator> stack = new Stack<IEnumerator>();
         bool waiting = true, goOk;
         public Web MyWeb, BuildingWeb;
-        public bool ForceBuild, askedBuild; public string State = "init";
+        public bool ForceBuild, askedBuild, ForceBalloon; float balloonCd = 400; public string State = "init";
 
         public Brain(Game game, Spider s) { g = game; sp = s; }
 
@@ -1205,6 +1205,11 @@ namespace DeskSpider
                     if (FindRepair(MyWeb) != null) { M.Log("hub torn out, rebuilding it"); yield return Repair(MyWeb); if (!Usable(MyWeb)) { g.Abandon(MyWeb); MyWeb = null; } continue; }
                 }
                 if (MyWeb != null) { g.Abandon(MyWeb); MyWeb = null; }
+                if (ForceBalloon || (g.Time > balloonCd && g.Rain < 0.05f && g.Light > 0.5f && M.Chance(g.Stage < Game.AdultStage ? 0.25f : 0.1f)))
+                {
+                    ForceBalloon = false; balloonCd = g.Time + M.R(600, 1500);
+                    yield return Balloon(); continue;
+                }
                 if (wanders >= 1 || M.Chance(g.Light > 0.7f ? 0.35f : 0.85f))
                 {
                     var w = g.FindSite(sp, wanders >= 3);
@@ -1418,7 +1423,7 @@ namespace DeskSpider
             var w = MyWeb;
             yield return GoNode(w.Hub, 60);
             if (!goOk) { if (!Usable(w)) MyWeb = null; yield break; }
-            float t = 0, leave = M.R(45, 140);
+            float t = 0, leave = M.R(30, 90);
             while (true)
             {
                 if (!Usable(w)) { MyWeb = null; sp.HasUp = false; yield break; }
@@ -1487,7 +1492,7 @@ namespace DeskSpider
                 if (buzz != null) { sp.HasFocus = true; sp.Focus = buzz.Pos; } else sp.HasFocus = false;   // feels the wingbeats, turns its forelegs that way
                 if (fidgetT <= 0)
                 {
-                    fidgetT = M.R(4, 12);
+                    fidgetT = M.R(3, 8);
                     float r = M.R(0, 1);
                     if (r < 0.25f) hubFacing = -hubFacing;                                  // shifts its grip and turns round
                     else if (r < 0.5f)
@@ -1520,6 +1525,32 @@ namespace DeskSpider
                             if (!goOk) yield break;
                             State = "hub";
                         }
+                    }
+                    else if (r < 0.93f && w.Deco == null && g.Energy > 55)
+                    {
+                        // content and well fed: lays a zig-zag band of bright silk above and below the hub
+                        State = "decorate"; M.Log("decorating the web with a zig-zag band");
+                        w.Deco = new List<V2>(); w.DecoN = 0;
+                        float S = sp.S, amp = 4 * S;
+                        foreach (float side in new float[] { -1, 1 })
+                        {
+                            float len = M.R(22, 40) * S; V2 prev = new V2(0, side * 7 * S); int k = 0;
+                            for (float y = 7 * S + 3 * S; y < len; y += 3 * S, k++)
+                            {
+                                V2 nx = new V2(((k & 1) == 0 ? amp : -amp) * M.R(0.6f, 1.1f) * (y / len * 0.6f + 0.4f), side * y);
+                                w.Deco.Add(prev); w.Deco.Add(nx); prev = nx;
+                            }
+                        }
+                        float dt2 = 0;
+                        while (w.DecoN < w.Deco.Count)
+                        {
+                            if (sp.Interrupted) yield break;
+                            dt2 += g.Dt; if (dt2 > 0.35f) { dt2 = 0; w.DecoN += 2; }
+                            int tip = Math.Min(w.DecoN, w.Deco.Count - 1);
+                            sp.HasFocus = true; sp.Focus = w.Hub.P + w.Deco[tip]; sp.Wiggle = true;
+                            yield return null;
+                        }
+                        sp.Wiggle = false; sp.HasFocus = false; State = "hub";
                     }
                     else { var lg = sp.Legs[M.Rng.Next(8)]; if (!lg.Lost) lg.Twitch = M.R(0.3f, 0.6f); }
                 }
@@ -2577,6 +2608,10 @@ namespace DeskSpider
                     Cv.Line(prev, p, cSilk, sh); prev = p;
                 }
             }
+            foreach (var w in Webs)
+                if (w.Deco != null && !w.Abandoned && w.Hub != null && w.Hub.Active)
+                    for (int i = 0; i + 1 < Math.Min(w.DecoN, w.Deco.Count); i += 2) Cv.Line(w.Hub.P + w.Deco[i], w.Hub.P + w.Deco[i + 1], cSilk, sh);
+            if (Gossamer > 0 && !Cv.Halo) DrawGossamer(sh);
             if (!Cv.Halo) DrawHusks();
             foreach (var f in Flies) DrawFly(f, sh, hh);
             if (!Cv.Halo) DrawSkins();

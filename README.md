@@ -17,8 +17,7 @@ irm https://raw.githubusercontent.com/BinyaminAli/clawde/main/install.ps1 | iex
 ```
 
 The installer:
-- downloads the source;
-- compiles it with the C# compiler built into Windows (.NET Framework 4, nothing extra to install);
+- downloads the ready-made app from the latest GitHub release (nothing is compiled on your PC);
 - installs it to `%LOCALAPPDATA%\Clawde`;
 - adds **Clawde** to the Start menu, then starts it.
 

@@ -36,7 +36,7 @@ namespace DeskSpider
         {
             if (SacsLeft <= 0 || Gravid >= 1.2f) return;
             float before = Gravid;
-            Gravid = Math.Min(1.2f, Gravid + meal / 8f);
+            Gravid = Math.Min(1.2f, Gravid + meal / 3f);
             if (before < 1 && Gravid >= 1) M.Log("BROOD: swollen with eggs, ready to lay");
             SaveSelf();
         }
@@ -102,7 +102,7 @@ namespace DeskSpider
                     b.V += ((home - b.P) * 2.5f - b.V * 2.2f) * dt + new V2(M.R(-25, 25), M.R(-25, 25)) * dt;
                     b.P += b.V * dt;
                     // after a few days of clustering (minutes here) they disperse, each on its own thread
-                    if (s.BallT > 200 && M.Chance(dt / 70f))
+                    if (s.BallT > 120 && M.Chance(dt / 50f))
                     {
                         b.Flying = true; b.T = 0;
                         float dir = Math.Abs(Rain) < 0.1f && Math.Abs(Wind) > 1 ? Math.Sign(Wind) : (M.Chance(0.5f) ? 1 : -1);
@@ -167,7 +167,7 @@ namespace DeskSpider
             Halt();
             V2 p = sp.Pos + sp.F * (11 * sp.S) + sp.U * (3 * sp.S);
             V2 anchor = best != null && bd < 900 ? best.At(M.Clamp(best.Along(p), best.A, best.B)) : p - sp.U * (5 * sp.S);
-            var sac = g.NewSac(anchor, p, M.R(1200, 2400));
+            var sac = g.NewSac(anchor, p, M.R(300, 600));
             sac.Build = 0;
             float t = 0, spin = M.R(18, 26);
             while (t < spin)

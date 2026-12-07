@@ -13,7 +13,7 @@ namespace DeskSpider
     {
         public Spider Male;
         const int MApproach = 0, MCourt = 1, MEnter = 2, MMate = 3, MFlee = 4;
-        int ms, mTries; float mt, mPluckT, mDecideT, maleCd = M.R(300, 720); Node mTarget; bool mDecided, mForce;
+        int ms, mTries; float mt, mPluckT, mDecideT, maleCd = M.R(90, 240); Node mTarget; bool mDecided, mForce;
         uint cMale = Canvas.Col(255, 175, 98, 52), cMaleDim = Canvas.Col(150, 175, 98, 52);
 
         public bool MaleBusy { get { return Male != null && ms >= MCourt && ms <= MMate; } }
@@ -79,7 +79,7 @@ namespace DeskSpider
                 maleCd -= dt;
                 if (maleCd <= 0 || mForce)
                 {
-                    maleCd = M.R(900, 1800);
+                    maleCd = M.R(240, 540);
                     if (CanSpawnMale()) SpawnMale();
                     else { if (mForce) M.Log("MATE: a male needs a finished web (and dry weather) to find her"); mForce = false; }
                 }

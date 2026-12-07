@@ -1,15 +1,14 @@
 # Clawde installer / updater.
-# Downloads the latest source from GitHub, compiles it with the C# compiler that ships with Windows (.NET Framework 4),
+# Downloads the ready-made app from the latest GitHub release (nothing is compiled on your PC)
 # and installs it to %LOCALAPPDATA%\Clawde. Re-run it at any time to update; the spider's memory files are kept.
 #
 #   irm https://raw.githubusercontent.com/BinyaminAli/clawde/main/install.ps1 | iex
 #
 param(
     [string]$Repo = 'BinyaminAli/clawde',
-    [string]$Branch = 'main',
     [switch]$Startup,        # also start Clawde when you sign in to Windows
     [switch]$NoLaunch,
-    [string]$SourceZip       # install from a local source zip instead of downloading (testing)
+    [string]$Zip             # install from a local Clawde-win.zip instead of downloading
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -19,36 +18,27 @@ $dest = Join-Path $env:LOCALAPPDATA 'Clawde'
 $tmp = Join-Path $env:TEMP ('clawde-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $tmp | Out-Null
 
-$zip = Join-Path $tmp 'src.zip'
-if ($SourceZip) { Copy-Item $SourceZip $zip }
+$file = Join-Path $tmp 'Clawde-win.zip'
+if ($Zip) { Copy-Item $Zip $file }
 else {
-    Write-Host "Downloading $Repo ($Branch)..."
-    Invoke-WebRequest -UseBasicParsing "https://github.com/$Repo/archive/refs/heads/$Branch.zip" -OutFile $zip
+    Write-Host "Downloading the latest Clawde release from $Repo..."
+    Invoke-WebRequest -UseBasicParsing "https://github.com/$Repo/releases/latest/download/Clawde-win.zip" -OutFile $file
 }
-Expand-Archive $zip -DestinationPath $tmp -Force
-$src = Get-ChildItem $tmp -Directory | Select-Object -First 1
+$pkg = Join-Path $tmp 'pkg'
+Expand-Archive $file -DestinationPath $pkg -Force
+if (-not (Test-Path (Join-Path $pkg 'Clawde\Clawde.exe'))) { throw 'The download does not contain Clawde\Clawde.exe.' }
 
 Write-Host 'Stopping any running spider...'
 Get-Process Clawde, ArenaHub -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 800
 
+# copy the new app over the old one; memory (*.json) and logs already in the install folder are left alone
 New-Item -ItemType Directory -Force $dest | Out-Null
-foreach ($d in 'Arena', 'Clawde') {
-    New-Item -ItemType Directory -Force (Join-Path $dest $d) | Out-Null
-    # copy source over the old copy; memory (*.json) and logs already in the install folder are left alone
-    Copy-Item (Join-Path $src.FullName "$d\*") (Join-Path $dest $d) -Recurse -Force
-}
-foreach ($f in 'install.ps1', 'update.ps1', 'README.md') {
-    $p = Join-Path $src.FullName $f
-    if (Test-Path $p) { Copy-Item $p $dest -Force }
-}
-Set-Content -Path (Join-Path $dest 'repo.txt') -Value "$Repo`n$Branch" -Encoding ASCII
-
-Write-Host 'Compiling...'
-& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dest 'Clawde\build.ps1')
-if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
+Copy-Item (Join-Path $pkg '*') $dest -Recurse -Force
+Set-Content -Path (Join-Path $dest 'repo.txt') -Value $Repo -Encoding ASCII
 
 $exe = Join-Path $dest 'Clawde\Clawde.exe'
+Get-ChildItem $dest -Recurse -Include *.exe | Unblock-File -ErrorAction SilentlyContinue
 $sh = New-Object -ComObject WScript.Shell
 $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Clawde.lnk'
 $l = $sh.CreateShortcut($menu); $l.TargetPath = $exe; $l.WorkingDirectory = (Split-Path $exe); $l.Description = 'Clawde, a desktop spider'; $l.Save()

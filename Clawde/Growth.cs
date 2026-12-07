@@ -55,8 +55,8 @@ namespace DeskSpider
         public void AddGrowth(float meal)
         {
             FeedEggs(meal);
-            if (Stage >= AdultStage || Energy < 45) return;
-            Growth = Math.Min(1.2f, Growth + meal / (5f + 2f * Stage));
+            if (Stage >= AdultStage || Energy < 25) return;
+            Growth = Math.Min(1.2f, Growth + meal / (1.5f + 0.5f * Stage));   // 2-3.5 meals a stage
             SaveSelf();
             if (Growth >= 1) M.Log("well fed and ready to moult (stage " + Stage + ")");
         }

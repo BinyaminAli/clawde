@@ -709,7 +709,7 @@ namespace DeskSpider
         {
             raidCd -= dt;
             mindT -= dt; if (mindT > 0) return; mindT = 0.25f;
-            if (!g.Online || g.Ko || sp.Mode != SMode.Walk) return;
+            if (!g.Online || g.Ko || sp.Mode != SMode.Walk || Moulting) return;
             // a strand of my web just went: drop what I'm doing (if it's nothing urgent) and go and see
             if (MyWeb != null && g.LastOwnBreakT > HandledBreakT && Prio == 0 && BuildingWeb == null)
             {
@@ -1133,6 +1133,7 @@ namespace DeskSpider
             {
                 if (sp.Interrupted || !Usable(w)) yield break;
                 if (g.CaughtFresh(w) != null) { M.Log("felt prey hit the web, rushing out"); yield break; }   // the web tells me
+                var lp = LandedPrey(380); if (lp != null) { yield return StalkFly(lp); yield break; }
                 t += g.Dt; yield return null;
             }
         }

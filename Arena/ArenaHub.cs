@@ -44,7 +44,7 @@ namespace SpiderArena
     {
         public int Id; public double X, Y, VX, VY, GX, GY, GoalT, Age, StuckT, ClaimT;
         public string Kind = "fly"; public string State = "free"; public int WebOwner = -1; public string Web; public int Spring = -1; public double St; public int Claimant = -1;
-        public bool Wrapped, Gone, Lured; public double NoCatchT;   // wrapped prey is dead: it cannot escape, and it falls instead of flying off
+        public bool Wrapped, Gone, Lured, Landing; public double NoCatchT, LandT, LandCd, Face = 1, ShuffleT;   // wrapped prey is dead: it cannot escape, and it falls instead of flying off
     }
 
 #if MAC
@@ -627,6 +627,37 @@ namespace SpiderArena
             if (mons.Count > 0) { var m = mons[rng.Next(mons.Count)]; f.GX = R(m[0] + 30, m[2] - 30); f.GY = R(m[1] + 30, m[3] - 80); }
         }
 
+        // a perch is the top edge of a window (or the taskbar) that is not covered by a window above it
+        static bool PerchOk(double x, double y)
+        {
+            for (int i = 0; i < occluders.Count; i++)
+            {
+                var r = occluders[i];
+                if (x < r[0] + 6 || x > r[2] - 6 || Math.Abs(r[1] - (y + 2)) > 3) continue;
+                bool covered = false;
+                for (int j = 0; j < i; j++) if (Inside(occluders[j], x, y, 1)) { covered = true; break; }
+                return !covered && InMon(x, y);
+            }
+            return false;
+        }
+        static void PickPerch(HFly f)
+        {
+            for (int tries = 0; tries < 6 && occluders.Count > 0; tries++)
+            {
+                var r = occluders[rng.Next(occluders.Count)];
+                if (r[2] - r[0] < 80) continue;
+                double x = R(r[0] + 20, r[2] - 20), y = r[1] - 2;
+                if (!PerchOk(x, y) || Dist(x, y, f.X, f.Y) > 900) continue;
+                f.GX = x; f.GY = y; f.GoalT = 8; f.Landing = true; return;
+            }
+        }
+        static int landLog;
+        static void TakeOff(HFly f)
+        {
+            f.State = "free"; f.VX = f.Face * R(60, 140); f.VY = -R(120, 200); f.GoalT = 0; f.LandCd = R(2, 4);
+            f.GX = f.X + f.Face * 200; f.GY = f.Y - 150;
+        }
+
         static bool SegInt(double p1x, double p1y, double p2x, double p2y, double q1x, double q1y, double q2x, double q2y, out double u)
         {
             double rx = p2x - p1x, ry = p2y - p1y, sx = q2x - q1x, sy = q2y - q1y;
@@ -669,7 +700,7 @@ namespace SpiderArena
             if (mons.Count == 0) return;
             ReadCursor(dt / Math.Max(0.01, Speed));
             flyTimer -= dt;
-            int freeCount = 0; foreach (var f in flies) if (f.State == "free") freeCount++;
+            int freeCount = 0; foreach (var f in flies) if (f.State == "free" || f.State == "landed") freeCount++;
             if (flyTimer <= 0 && clients.Count > 0 && rng.NextDouble() > rain * 0.85)
             {
                 flyTimer = R(Rules.FlySpawnMin, Rules.FlySpawnMax);
@@ -682,19 +713,30 @@ namespace SpiderArena
                 if (f.State == "free")
                 {
                     f.GoalT -= dt;
-                    if (f.GoalT <= 0 || Dist(f.X, f.Y, f.GX, f.GY) < 20)
+                    if (f.GoalT <= 0 || (!f.Landing && Dist(f.X, f.Y, f.GX, f.GY) < 20))
                     {
                         f.GoalT = R(1, 3);
                         var hubs = new List<double[]>();
                         foreach (var c in clients) foreach (var w in c.Webs.Values) if (w.Hub >= 0 && w.Hub < w.Nodes.Length) hubs.Add(w.Nodes[w.Hub]);
                         if (hubs.Count > 0 && f.Lured && rng.NextDouble() < 0.35) { var h = hubs[rng.Next(hubs.Count)]; f.GX = h[0] + R(-90, 90); f.GY = h[1] + R(-90, 90); }
                         else { var m = mons[rng.Next(mons.Count)]; f.GX = R(m[0] + 30, m[2] - 30); f.GY = R(m[1] + 30, m[3] - 80); }
-                        if (f.Age > 70) { f.GX = f.X; f.GY = -5000; }
+                        f.Landing = false; f.LandCd -= 1;
+                        if (f.Age < 60 && f.LandCd <= 0 && rain < 0.3 && rng.NextDouble() < (f.Kind == "moth" ? 0.12 : 0.3)) PickPerch(f);
+                        if (f.Age > 70) { f.GX = f.X; f.GY = -5000; f.Landing = false; }
+                    }
+                    if (f.Landing && Dist(f.X, f.Y, f.GX, f.GY) < 16 && PerchOk(f.GX, f.GY))
+                    {
+                        // touches down on the edge: wings folded, it will groom and wander a little
+                        f.State = "landed"; f.X = f.GX; f.Y = f.GY; f.Face = f.VX >= 0 ? 1 : -1; f.VX = 0; f.VY = 0;
+                        f.LandT = R(15, 40); f.ShuffleT = R(1, 3); f.Landing = false;
+                        if (landLog++ < 200) Log("fly " + f.Id + " landed at " + (int)f.X + "," + (int)f.Y);
+                        continue;
                     }
                     double dx = f.GX - f.X, dy = f.GY - f.Y, dl = Math.Max(1e-6, Math.Sqrt(dx * dx + dy * dy));
                     double k = Math.Min(1, dt * 2.5);
                     bool moth = f.Kind == "moth";
                     double cruise = moth ? 85 : 120, jit = moth ? 1500 : 900, vmax = moth ? 150 : 190;   // moths flutter: slow, erratic
+                    if (f.Landing && dl < 70) { cruise *= Math.Max(0.3, dl / 70); jit *= 0.25; }   // slows and steadies to touch down
                     f.VX += (dx / dl * cruise - f.VX) * k + R(-1, 1) * jit * dt;
                     f.VY += (dy / dl * cruise - f.VY) * k + R(-1, 1) * jit * dt;
                     double cdx = f.X - curX, cdy = f.Y - curY, cd = Math.Sqrt(cdx * cdx + cdy * cdy);
@@ -737,6 +779,30 @@ namespace SpiderArena
                         }
                         if (caught) break;
                     }
+                }
+                else if (f.State == "landed")
+                {
+                    f.LandT -= dt; f.ShuffleT -= dt;
+                    if (f.ShuffleT <= 0) { f.ShuffleT = R(1.5, 5); if (rng.NextDouble() < 0.5) f.Face = -f.Face; else { double nx = f.X + f.Face * R(4, 18); if (PerchOk(nx, f.Y)) f.X = nx; } }
+                    string why = null;
+                    if (f.LandT <= 0) why = "bored";
+                    else if (!PerchOk(f.X, f.Y)) why = "perch gone";
+                    else if (Dist(f.X, f.Y, curX, curY) < 90 && curSpeed > 30) why = "hand";
+                    else
+                    {
+                        // a fly's eyes are tuned to motion: a slow creep goes unnoticed, a rush does not
+                        foreach (var c in clients)
+                        {
+                            if (!c.Hello || !Fresh(c)) continue;
+                            double d = Dist(f.X, f.Y, c.X, c.Y), v = c.Speed;
+                            double p = 0;
+                            if (d < 140 && v > 45) p = 1.2;
+                            if (d < 60 && v > 25) p = 2.5;
+                            if (d < 22) p = 0.6;                          // already in reach: too late for most
+                            if (p > 0 && rng.NextDouble() < p * dt) { why = "spider"; break; }
+                        }
+                    }
+                    if (why != null) { TakeOff(f); if (landLog < 200) Log("fly " + f.Id + " took off (" + why + ")"); }
                 }
                 else
                 {
@@ -784,7 +850,7 @@ namespace SpiderArena
                     string sense = null;
                     if (f.Claimant == o.Id) sense = "held";
                     else if (f.WebOwner == o.Id) sense = "vibration";
-                    else if (Sees(o, f.X, f.Y, f.State == "free" ? 120 : (f.State == "stuck" ? 30 : 0), Rules.FlySightRange)) sense = "sight";
+                    else if (Sees(o, f.X, f.Y, f.State == "free" || f.State == "landed" ? 120 : (f.State == "stuck" ? 30 : 0), f.State == "landed" ? Rules.FlySightRange * 1.5 : Rules.FlySightRange)) sense = "sight";
                     if (sense == null) continue;
                     var d = new Dictionary<string, object> { { "id", f.Id }, { "kind", f.Kind }, { "pos", J.V(f.X, f.Y) }, { "vel", J.V(f.VX, f.VY) }, { "state", f.State }, { "sense", sense } };
                     if (f.Web != null) { d["owner"] = f.WebOwner; d["web"] = f.Web; d["spring"] = f.Spring; d["st"] = Math.Round(f.St, 3); }
@@ -833,9 +899,25 @@ namespace SpiderArena
                 cv.Halo = pass == 0;
                 foreach (var f in flies)
                 {
-                    if (f.State != "free") continue;   // stuck prey is drawn by the web owner, held prey by its claimant
+                    if (f.State != "free" && f.State != "landed") continue;   // stuck prey is drawn by the web owner, held prey by its claimant
                     V2 p = new V2((float)f.X, (float)f.Y), dir = new V2((float)f.VX, (float)f.VY).Norm();
-                    if (dir.Len2 < 0.5f) dir = new V2(1, 0);
+                    if (dir.Len2 < 0.5f) dir = new V2((float)f.Face, 0);
+                    if (f.State == "landed")
+                    {
+                        // sitting on the edge: body level, wings folded back over the abdomen, rubbing its legs now and then
+                        V2 lp = p + new V2(0, -1.2f * s); V2 ld = new V2((float)f.Face, 0);
+                        bool m = f.Kind == "moth";
+                        cv.Ellipse(lp - ld * (0.5f * s), ld, new V2(0, 1), (m ? 3.2f : 2.4f) * s, (m ? 1.4f : 1.5f) * s, 8, m ? cMoth : cFly, cHalo);
+                        cv.Dot(lp + ld * ((m ? 3.2f : 2.6f) * s), m ? cMoth : cFly, cHalo);
+                        if (!cv.Halo)
+                        {
+                            uint wc = m ? cMothWing : cWing;
+                            cv.Line(lp, lp - ld * (5 * s) + new V2(0, -1.4f * s), wc, 0);
+                            if (m) cv.Line(lp, lp - ld * (5 * s) + new V2(0, 0.6f * s), wc, 0);
+                            if (((int)(T * 3 + f.Id)) % 5 == 0) cv.Line(lp + ld * (2 * s), lp + ld * (4.5f * s) + new V2(0, (Tick & 2) == 0 ? -1 : 1) * s, cFly, 0);
+                        }
+                        continue;
+                    }
                     V2 pr = dir.Right();
                     if (f.Kind == "moth")
                     {

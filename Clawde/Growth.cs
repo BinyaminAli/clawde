@@ -114,22 +114,23 @@ namespace DeskSpider
 
     partial class Brain
     {
+        public bool Moulting { get { return State == "premoult" || State == "moult"; } }
+
         IEnumerator Moult()
         {
             State = "premoult";
-            M.Log("MOULT: stops feeding and looks for a moulting spot (stage " + g.Stage + ")");
-            // quiet place: the retreat side of the web, or just where it is
-            yield return Still(M.R(8, 15));
-            if (sp.Interrupted) yield break;
+            M.Log("MOULT: stops feeding and settles where it is (stage " + g.Stage + ")");
+            yield return Still(M.R(3, 6));
+            if (sp.Interrupted) { State = "hub"; yield break; }
             State = "moult";
             V2 anchor = sp.Pos - sp.U * (10 * sp.S);   // moults where it hangs, on its own silk
             sp.Limp = true; sp.Frozen = true;
             float t = 0;
             M.Log("MOULT: hanging still, the old skin splits");
-            while (t < 25)
+            while (t < 16)
             {
-                if (sp.Interrupted) { sp.Limp = false; sp.Frozen = false; yield break; }
-                sp.Wiggle = t > 12 && t < 22;          // working itself free
+                if (sp.Interrupted) { sp.Limp = false; sp.Frozen = false; State = "hub"; yield break; }
+                sp.Wiggle = t > 5 && t < 13;           // working itself free
                 t += g.Dt; yield return null;
             }
             sp.Wiggle = false;
@@ -140,8 +141,10 @@ namespace DeskSpider
             sp.SetScale(g.BodyScale);
             M.Log("MOULT: free of the old skin. Now stage " + g.Stage + (g.Stage >= Game.AdultStage ? " (adult)" : "") + ", soft and pale for a while");
             t = 0;
-            while (t < 20) { if (sp.Interrupted) break; t += g.Dt; yield return null; }   // let the new cuticle harden a little
-            sp.Limp = false; sp.Frozen = false;
+            State = "harden";
+            sp.Limp = false;                                 // legs back under it, but it stays put a little while
+            while (t < 8) { if (sp.Interrupted) break; t += g.Dt; yield return null; }   // let the new cuticle harden a little
+            sp.Frozen = false;
         }
     }
 }

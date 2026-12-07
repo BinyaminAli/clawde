@@ -1069,7 +1069,7 @@ namespace DeskSpider
         void Cleanup()
         {
             if (BuildingWeb != null) Abort(BuildingWeb);
-            sp.LayFrom = null; sp.HasUp = false; sp.HasFocus = false; sp.Wiggle = false; sp.Air = false; sp.Display = false; sp.Frozen = false; sp.ClimbBack = false; g.Trespassing = null;
+            sp.LayFrom = null; sp.HasUp = false; sp.HasFocus = false; sp.Wiggle = false; sp.Limp = false; sp.Air = false; sp.Display = false; sp.Frozen = false; sp.ClimbBack = false; g.Trespassing = null;
             g.CastA = null; Prio = 0; Mood = "calm";
             foreach (var f in g.Flies)
             {
@@ -1192,6 +1192,8 @@ namespace DeskSpider
                     askedBuild = false;
                     continue;
                 }
+                var lp0 = LandedPrey(500);
+                if (lp0 != null) { yield return StalkFly(lp0); continue; }
                 if (g.Online && (g.Energy < 70 || g.PilferTest) && M.Chance(g.PilferTest ? 1f : 0.5f))
                 {
                     ForeignWeb pw; var pt = PilferTarget(out pw);
@@ -1213,8 +1215,8 @@ namespace DeskSpider
                     string why = RenewReason(MyWeb);
                     if (why != null) { M.Log("WEB " + why); yield return TakeDown(MyWeb); continue; }
                     yield return HubLife();
-                    if (MyWeb != null && g.Light > 0.7f && M.Chance(0.6f)) { yield return DayRest(); continue; }
-                    if (MyWeb != null && M.Chance(0.5f)) yield return Wander();
+                    if (MyWeb != null && g.Light > 0.7f && M.Chance(0.3f)) { yield return DayRest(); continue; }
+                    if (MyWeb != null && M.Chance(0.7f)) yield return Wander();
                     continue;
                 }
                 if (MyWeb != null && MyWeb.Complete && Displaced(MyWeb) < 0.5f)
@@ -1442,7 +1444,7 @@ namespace DeskSpider
             var w = MyWeb;
             yield return GoNode(w.Hub, 60);
             if (!goOk) { if (!Usable(w)) MyWeb = null; yield break; }
-            float t = 0, leave = M.R(30, 90);
+            float t = 0, leave = M.R(25, 70);
             while (true)
             {
                 if (!Usable(w)) { MyWeb = null; sp.HasUp = false; yield break; }
@@ -1462,6 +1464,18 @@ namespace DeskSpider
                     sp.HasFocus = false; sp.Wiggle = false;
                     yield return GoNode(w.Hub, 60);
                     if (!goOk) yield break;
+                    continue;
+                }
+                var lp = LandedPrey(420);
+                if (lp != null)
+                {
+                    // a fly resting on a window edge nearby: worth leaving the web for
+                    sp.HasUp = false; sp.HasFocus = false;
+                    yield return StalkFly(lp);
+                    if (sp.Interrupted) yield break;
+                    yield return GoNode(w.Hub, 65);
+                    if (!goOk) yield break;
+                    State = "hub";
                     continue;
                 }
                 repairT -= g.Dt;
@@ -1833,6 +1847,8 @@ namespace DeskSpider
 
         // ---------------- tray
 #if MAC
+        public void Notify(string msg) { M.Log("notify: " + msg); }
+
         void BuildMacMenu()
         {
             var menu = MacPlat.NewMenu();
@@ -1842,7 +1858,7 @@ namespace DeskSpider
             IntPtr streamItem = IntPtr.Zero;
             streamItem = MacPlat.AddItem(menu, "Keep releasing flies", delegate { FlyStream = FlyStream > 0 ? 0 : 30; MacPlat.SetChecked(streamItem, FlyStream > 0); });
             MacPlat.AddItem(menu, "Build a web now", delegate { if (Br.BuildingWeb != null) M.Log("menu: already building"); else { Br.ForceBuild = true; Br.Restart(); } });
-            MacPlat.AddItem(menu, "Invite a mate", delegate { if (Male == null) mForce = true; else M.Log("menu: a male is already here"); });
+            MacPlat.AddItem(menu, "Invite a mate", delegate { InviteMate(); });
             MacPlat.AddItem(menu, "Skip ahead 6 hours", delegate { Send(new Dictionary<string, object> { { "type", "clock_test" } }); });
             MacPlat.AddItem(menu, "Change the weather", delegate { Send(new Dictionary<string, object> { { "type", "weather_test" } }); });
             MacPlat.AddItem(menu, "Clear all webs", delegate { ClearWebs(); });
@@ -1872,7 +1888,7 @@ namespace DeskSpider
             float dt = (float)Math.Min(0.05, Math.Max(0.001, now - last)); last = now;
             try
             {
-                if (!Paused) for (int k = 0, steps = Online ? TimeScale : SimSpeed; k < steps; k++) Update(dt);
+                if (!Paused) for (int k = 0, steps = Math.Max(Online ? TimeScale : 1, SimSpeed); k < steps; k++) Update(dt);
                 Render();
             }
             catch (Exception ex) { M.Log(ex.ToString()); }
@@ -1888,7 +1904,7 @@ namespace DeskSpider
             menu.Items.Add("Release 10 flies", null, delegate { ReleaseFlies(10); });
             menu.Items.Add("Fly window...", null, delegate { if (flyPanel == null || flyPanel.IsDisposed) flyPanel = new FlyPanel(this); flyPanel.Show(); flyPanel.Activate(); });
             menu.Items.Add("Build a web now", null, delegate { if (Br.BuildingWeb != null) M.Log("menu: already building"); else { Br.ForceBuild = true; Br.Restart(); } });
-            menu.Items.Add("Invite a mate", null, delegate { if (Male == null) mForce = true; else M.Log("menu: a male is already here"); });
+            menu.Items.Add("Invite a mate", null, delegate { InviteMate(); });
             menu.Items.Add("Clear all webs", null, delegate { ClearWebs(); });
             string upd = Path.GetFullPath(Path.Combine(BaseDir, @"..\update.ps1"));
             if (File.Exists(upd))
@@ -1925,6 +1941,13 @@ namespace DeskSpider
             tray.Icon = MakeIcon(); tray.Text = Name; tray.ContextMenuStrip = menu; tray.Visible = true;
         }
 
+        // a short note from the tray icon, for things the user asked for that can't happen right now
+        public void Notify(string msg)
+        {
+            M.Log("notify: " + msg);
+            try { if (tray != null) tray.ShowBalloonTip(5000, Name, msg, ToolTipIcon.None); } catch { }
+        }
+
         Icon MakeIcon()
         {
             var bmp = new Bitmap(32, 32);
@@ -1955,7 +1978,7 @@ namespace DeskSpider
                 float dt = (float)Math.Min(0.05, Math.Max(0.001, now - last)); last = now;
                 try
                 {
-                    if (!Paused) for (int k = 0, steps = Online ? TimeScale : SimSpeed; k < steps; k++) Update(dt);
+                    if (!Paused) for (int k = 0, steps = Math.Max(Online ? TimeScale : 1, SimSpeed); k < steps; k++) Update(dt);
                     Render();
                 }
                 catch (Exception ex) { M.Log(ex.ToString()); }
@@ -1982,7 +2005,9 @@ namespace DeskSpider
                     if (n.Pinned && !World.Track(ref n.P, n.Hwnd, n.Side)) { n.Pinned = false; n.Hwnd = IntPtr.Zero; }
             RebuildActive();
             UpdateInput(dt);
-            for (int i = 0; i < 2; i++) WebStep(dt / 2);
+            // silk is stepped on a fixed 120 Hz clock so it hangs and falls the same on a 60, 100 or 144 Hz screen
+            silkAcc = Math.Min(silkAcc + dt, 1 / 15f);
+            while (silkAcc >= SilkStep) { WebStep(SilkStep); silkAcc -= SilkStep; }
             CheckBreaks(dt);
             WetSilk(dt);
             UpdateFlies(dt);
@@ -2140,6 +2165,7 @@ namespace DeskSpider
         }
 
         // ---------------- silk physics
+        float silkAcc; const float SilkStep = 1 / 120f;
         void WebStep(float dt)
         {
             V2 gacc = new V2(0, (float)Rules.SilkGravity * (1 + (float)Rules.RainSilkWeight * Rain) * dt * dt);

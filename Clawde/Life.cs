@@ -1,4 +1,4 @@
-// Individual life: defence against looming threats (the mouse cursor), prey remains, silk recycling and web renewal.
+﻿// Individual life: defence against looming threats (the mouse cursor), prey remains, silk recycling and web renewal.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -63,7 +63,7 @@ namespace DeskSpider
             string htf = System.IO.Path.Combine(BaseDir, "hatch_" + Name + ".flag");
             if (System.IO.File.Exists(htf)) { try { System.IO.File.Delete(htf); } catch { } foreach (var s in Sacs) if (!s.Hatched && s.Build >= 1) s.T = s.HatchT; M.Log("debug: hatch now"); }
             string mlf = System.IO.Path.Combine(BaseDir, "male_" + Name + ".flag");
-            if (System.IO.File.Exists(mlf)) { try { System.IO.File.Delete(mlf); } catch { } M.Log("debug: send a male"); if (Male == null) mForce = true; }
+            if (System.IO.File.Exists(mlf)) { try { System.IO.File.Delete(mlf); } catch { } M.Log("debug: send a male"); InviteMate(); }
             string kf = System.IO.Path.Combine(BaseDir, "carry_" + Name + ".flag");
             if (System.IO.File.Exists(kf) && carryT <= 0)
             {
@@ -322,6 +322,7 @@ namespace DeskSpider
         bool Loom(float dt)
         {
             startle = Math.Min(1f, startle + dt / 90f);
+            if (Moulting) return true;                       // half out of its old skin it cannot run: it just has to sit it out
             if (g.MouseBusy || sp.Mode != SMode.Walk) return false;
             V2 c = g.CursorPos, v = g.CursorVel;
             float d = V2.Dist(c, sp.Pos);

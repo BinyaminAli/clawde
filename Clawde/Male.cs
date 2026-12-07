@@ -13,10 +13,28 @@ namespace DeskSpider
     {
         public Spider Male;
         const int MApproach = 0, MCourt = 1, MEnter = 2, MMate = 3, MFlee = 4;
-        int ms, mTries; float mt, mPluckT, mDecideT, maleCd = M.R(90, 240); Node mTarget; bool mDecided, mForce;
+        int ms, mTries; float mt, mPluckT, mDecideT, maleCd = M.R(90, 240), mInviteT = -1; Node mTarget; bool mDecided, mForce, mInvited;
         uint cMale = Canvas.Col(255, 175, 98, 52), cMaleDim = Canvas.Col(150, 175, 98, 52);
 
         public bool MaleBusy { get { return Male != null && ms >= MCourt && ms <= MMate; } }
+
+        // the menu's "Invite a mate": the request waits (up to 10 minutes) until a male could find her
+        public void InviteMate()
+        {
+            if (Male != null) { Notify("A male is already on his way."); return; }
+            mInviteT = 600;
+            string why = MateBlocker();
+            if (why == null) { mForce = true; return; }
+            Notify("A male will come once " + why + ".");
+        }
+        string MateBlocker()
+        {
+            var w = Br.MyWeb;
+            if (w == null || !w.Complete || !Br.Usable(w)) return "she has finished a web";
+            if (Rain > 0.1f) return "the rain stops";
+            if (Br.Moulting || Br.State == "harden") return "she has finished moulting";
+            return null;
+        }
 
         bool CanSpawnMale()
         {
@@ -34,7 +52,7 @@ namespace DeskSpider
             x = M.Clamp(x, pm.L + 30, pm.R - 30);
             Male = new Spider(this, BodyScale * 0.7f, new V2(x, pm.T + 20));
             Male.Mode = SMode.Fall; Male.Rope = true; Male.RopeP = new V2(x, pm.T); Male.RopeH = IntPtr.Zero; Male.RopeSide = 10; Male.RopeLen = 15; Male.RopeMode = 1;
-            ms = MApproach; mt = 0; mTries = 0; mDecided = false; mTarget = null; mForce = false;
+            ms = MApproach; mt = 0; mTries = 0; mDecided = false; mTarget = null; mInvited = mForce; mForce = false; mInviteT = -1;
             M.Log("MATE: a male abseils down, following the scent of her silk");
         }
 
@@ -77,6 +95,12 @@ namespace DeskSpider
             if (Male == null)
             {
                 maleCd -= dt;
+                if (mInviteT > 0)
+                {
+                    mInviteT -= dt;
+                    if (MateBlocker() == null) { mForce = true; mInviteT = -1; }
+                    else if (mInviteT <= 0) M.Log("MATE: the invitation lapsed");
+                }
                 if (maleCd <= 0 || mForce)
                 {
                     maleCd = M.R(240, 540);
@@ -112,9 +136,10 @@ namespace DeskSpider
                     Male.Wiggle = mPluckT > 0.4f;
                     if (!mDecided && mt > mDecideT)
                     {
-                        if (!Br.AtHub) { if (mt > 70) { M.Log("MATE: no answer from the female, the male gives up"); MaleLeave(); } break; }
+                        if (!Br.AtHub) { if (mt > (mInvited ? 150 : 70)) { M.Log("MATE: no answer from the female, the male gives up"); MaleLeave(); } break; }
                         mDecided = true;
-                        bool receptive = Energy > 40 && SacsLeft <= 0 && !M.Chance(0.25f);
+                        // an invited male is welcome unless she is starving; a chance visitor has to be lucky
+                        bool receptive = mInvited ? Energy > 20 : (Energy > 40 && SacsLeft <= 0 && !M.Chance(0.25f));
                         if (!receptive)
                         {
                             M.Log("MATE: she isn't receptive and rushes at him" + (Energy <= 40 ? " (hungry)" : ""));

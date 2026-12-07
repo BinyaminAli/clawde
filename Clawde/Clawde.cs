@@ -2697,6 +2697,7 @@ namespace DeskSpider
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.ThreadException += delegate (object s, ThreadExceptionEventArgs e) { M.Log(e.Exception.ToString()); };
+                if (Array.IndexOf(args, "--nosplash") < 0) { var splash = new Splash(rgb); splash.Show(); }
                 var g = new Game(); g.Name = name; g.Rgb = rgb;
                 g.Start();
                 Application.Run(g.Form);

@@ -62,6 +62,8 @@ namespace DeskSpider
             if (System.IO.File.Exists(mtf)) { try { System.IO.File.Delete(mtf); } catch { } SacsLeft = 2; Gravid = 1; M.Log("debug: mated and full of eggs"); }
             string htf = System.IO.Path.Combine(BaseDir, "hatch_" + Name + ".flag");
             if (System.IO.File.Exists(htf)) { try { System.IO.File.Delete(htf); } catch { } foreach (var s in Sacs) if (!s.Hatched && s.Build >= 1) s.T = s.HatchT; M.Log("debug: hatch now"); }
+            string mlf = System.IO.Path.Combine(BaseDir, "male_" + Name + ".flag");
+            if (System.IO.File.Exists(mlf)) { try { System.IO.File.Delete(mlf); } catch { } M.Log("debug: send a male"); if (Male == null) mForce = true; }
             string kf = System.IO.Path.Combine(BaseDir, "carry_" + Name + ".flag");
             if (System.IO.File.Exists(kf) && carryT <= 0)
             {

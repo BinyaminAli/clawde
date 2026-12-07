@@ -1,0 +1,210 @@
+// Breeding, part 2: the male. A small, darker male abseils in from above, homes in on a mature female's web, and
+// waits at its edge plucking a courtship rhythm on the frame. If she is receptive she stays still at the hub and he
+// creeps in to mate, then hurries off. If she is hungry, already carrying eggs, or just not in the mood, she rushes
+// him, and he runs for it. Sometimes she catches him.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using SpiderShared;
+
+namespace DeskSpider
+{
+    partial class Game
+    {
+        public Spider Male;
+        const int MApproach = 0, MCourt = 1, MEnter = 2, MMate = 3, MFlee = 4;
+        int ms, mTries; float mt, mPluckT, mDecideT, maleCd = M.R(900, 1800); Node mTarget; bool mDecided, mForce;
+        uint cMale = Canvas.Col(255, 120, 62, 28), cMaleDim = Canvas.Col(150, 120, 62, 28);
+
+        public bool MaleBusy { get { return Male != null && ms >= MCourt && ms <= MMate; } }
+
+        bool CanSpawnMale()
+        {
+            var w = Br.MyWeb;
+            if (w == null || !w.Complete || !Br.Usable(w) || Rain > 0.1f) return false;
+            return mForce || (Stage >= AdultStage && SacsLeft <= 0 && Gravid <= 0.01f);
+        }
+
+        void SpawnMale()
+        {
+            var w = Br.MyWeb; RC pm = World.Mons[0];
+            foreach (var m in World.Mons) if (m.Contains((int)w.Hub.P.X, (int)w.Hub.P.Y)) pm = m;
+            float side = M.Chance(0.5f) ? 1 : -1, x = w.Hub.P.X + side * M.R(350, 800);
+            if (x < pm.L + 30 || x > pm.R - 30) x = w.Hub.P.X - side * M.R(350, 800);
+            x = M.Clamp(x, pm.L + 30, pm.R - 30);
+            Male = new Spider(this, BodyScale * 0.62f, new V2(x, pm.T + 20));
+            Male.Mode = SMode.Fall; Male.Rope = true; Male.RopeP = new V2(x, pm.T); Male.RopeH = IntPtr.Zero; Male.RopeSide = 10; Male.RopeLen = 15; Male.RopeMode = 1;
+            ms = MApproach; mt = 0; mTries = 0; mDecided = false; mTarget = null; mForce = false;
+            M.Log("MATE: a male abseils down, following the scent of her silk");
+        }
+
+        void MaleGo(Node n, float speed)
+        {
+            var r = Plan(Male, n, IntPtr.Zero, 0, new V2(0, 0));
+            if (r != null) Male.SetRoute(r, speed, false);
+            mTries++;
+        }
+
+        void MaleLeave()
+        {
+            ms = MFlee; mt = 0; Male.Wiggle = false;
+            // run along the nearest surface, away from her
+            var w = Br.MyWeb; V2 from = w != null && w.Hub != null ? w.Hub.P : Sp.Pos;
+            Seg best = null; float bs = -1, ba = 0;
+            foreach (var s in World.Segs)
+            {
+                if (s.Len < 60) continue;
+                float a = M.R(s.A + 10, s.B - 10); V2 p = s.At(a);
+                float dm = V2.Dist(p, Male.Pos), dh = V2.Dist(p, from);
+                if (dm > 700) continue;
+                float score = dh - 0.5f * dm;
+                if (score > bs) { bs = score; best = s; ba = a; }
+            }
+            if (best != null) { var r = Plan(Male, null, best.Hwnd, best.Side, best.At(ba)); if (r != null) Male.SetRoute(r, 150, false); }
+        }
+
+        public void MaleEaten()
+        {
+            if (Male == null) return;
+            DropHusk(Male.Pos, "moth", true);
+            Energy = Math.Min(100, Energy + 25);
+            M.Log("MATE: she caught the male and is feeding on him");
+            Male = null;
+        }
+
+        void UpdateMale(float dt)
+        {
+            if (Male == null)
+            {
+                maleCd -= dt;
+                if (maleCd <= 0 || mForce)
+                {
+                    maleCd = M.R(1200, 3000);
+                    if (CanSpawnMale()) SpawnMale(); else mForce = false;
+                }
+                return;
+            }
+            Male.Update(dt); mt += dt;
+            var w = Br.MyWeb;
+            if (ms < MFlee && (w == null || !Br.Usable(w))) { M.Log("MATE: her web is gone, the male wanders off"); MaleLeave(); }
+            switch (ms)
+            {
+                case MApproach:
+                    if (Male.Mode != SMode.Walk) break;
+                    if (mTarget == null)
+                    {
+                        Node best = null; float bd = float.MaxValue;
+                        foreach (var v in w.Verts) if (v.Active && V2.Dist(v.P, Male.Pos) < bd) { bd = V2.Dist(v.P, Male.Pos); best = v; }
+                        mTarget = best; if (best == null) { MaleLeave(); break; }
+                        MaleGo(mTarget, 75);
+                    }
+                    else if (Male.RouteDone)
+                    {
+                        if (V2.Dist(Male.Pos, mTarget.P) < 20 * Male.S) { ms = MCourt; mt = 0; mDecideT = M.R(7, 13); M.Log("MATE: the male reaches the edge of her web and starts plucking a courtship rhythm"); }
+                        else if (mTries > 4 || mt > 120) { M.Log("MATE: the male can't find a way onto her web"); MaleLeave(); }
+                        else MaleGo(mTarget, 75);
+                    }
+                    break;
+                case MCourt:
+                    mPluckT -= dt;
+                    if (mPluckT <= 0) { mPluckT = M.R(0.7f, 1.5f); FlexWeb(w, Male.U, 0.45f); }
+                    Male.Wiggle = mPluckT > 0.4f;
+                    if (!mDecided && mt > mDecideT)
+                    {
+                        if (!Br.AtHub) { if (mt > 70) { M.Log("MATE: no answer from the female, the male gives up"); MaleLeave(); } break; }
+                        mDecided = true;
+                        bool receptive = Energy > 40 && SacsLeft <= 0 && !M.Chance(0.25f);
+                        if (!receptive)
+                        {
+                            M.Log("MATE: she isn't receptive and rushes at him" + (Energy <= 40 ? " (hungry)" : ""));
+                            MaleLeave(); Br.ChaseMale();
+                        }
+                        else
+                        {
+                            M.Log("MATE: she answers, keeping still; the male creeps in toward the hub");
+                            Node n = w.Hub;
+                            if (w.Radials.Count > 0)
+                            {
+                                var ch = w.Radials[M.Rng.Next(w.Radials.Count)];
+                                if (ch.Count > 1 && ch[1].Active) n = ch[1].A; else if (ch.Count > 0 && ch[0].Active) n = ch[0].B;
+                            }
+                            ms = MEnter; mt = 0; mTries = 0; Male.Wiggle = false; mTarget = n; MaleGo(n, 40);
+                        }
+                    }
+                    break;
+                case MEnter:
+                    if (Male.RouteDone)
+                    {
+                        if (V2.Dist(Male.Pos, mTarget.P) < 22 * Male.S || V2.Dist(Male.Pos, Sp.Pos) < 30 * Sp.S) { ms = MMate; mt = 0; M.Log("MATE: mating"); }
+                        else if (mTries > 3 || mt > 60) MaleLeave();
+                        else MaleGo(mTarget, 40);
+                    }
+                    break;
+                case MMate:
+                    Male.Wiggle = ((int)(mt * 3)) % 2 == 0;
+                    if (mt > 11)
+                    {
+                        SacsLeft = 2; Gravid = 0; SaveSelf();
+                        M.Log("MATE: mating done, she will carry eggs; the male hurries away");
+                        MaleLeave();
+                        if (M.Chance(0.3f)) Br.ChaseMale();
+                    }
+                    break;
+                case MFlee:
+                    {
+                        float far = w != null && w.Hub != null ? V2.Dist(Male.Pos, w.Hub.P) : 999;
+                        if (mt > 45 || (far > 380 && Male.RouteDone && Male.Mode == SMode.Walk)) { M.Log("MATE: the male is gone"); Male = null; }
+                        else if (Male.RouteDone && Male.Mode == SMode.Walk) { float keep = mt; MaleLeave(); mt = keep; }   // keep running until well clear of her
+                    }
+                    break;
+            }
+        }
+
+        void DrawMale(uint sh, uint hh)
+        {
+            if (Male != null) Male.Draw(Cv, cMale, cMaleDim, hh, cSilk, sh);
+        }
+    }
+
+    partial class Brain
+    {
+        static readonly HashSet<string> hubStates = new HashSet<string> { "hub", "pluck", "patrol", "groom", "turn", "twitch", "investigate", "decorate" };
+        public bool AtHub { get { return MyWeb != null && hubStates.Contains(State) && MyWeb.Hub != null && V2.Dist(sp.Pos, MyWeb.Hub.P) < 40 * sp.S; } }
+
+        public void ChaseMale()
+        {
+            if (Prio >= 4) return;
+            Cleanup(); stack.Clear(); waiting = false;
+            stack.Push(Wrap(Chase(), 3, "chase"));
+        }
+
+        IEnumerator Chase()
+        {
+            State = "chase";
+            var w = MyWeb; float t = 0;
+            while (t < 7 && g.Male != null && w != null)
+            {
+                Node best = null; float bd = float.MaxValue;
+                foreach (var s in w.Springs)
+                {
+                    if (!s.Active) continue;
+                    float d = V2.Dist(s.A.P, g.Male.Pos); if (d < bd) { bd = d; best = s.A; }
+                    d = V2.Dist(s.B.P, g.Male.Pos); if (d < bd) { bd = d; best = s.B; }
+                }
+                if (best == null || bd > 120) break;                       // he's off her web: she won't follow onto the walls
+                var route = g.Plan(sp, best, IntPtr.Zero, 0, new V2(0, 0));
+                if (route == null) break;
+                sp.SetRoute(route, 150, false);
+                float leg = 0;
+                while (!sp.RouteDone && leg < 0.6f) { if (sp.Interrupted) yield break; leg += g.Dt; t += g.Dt; yield return null; }
+                if (g.Male != null && V2.Dist(sp.Pos, g.Male.Pos) < 16 * sp.S)
+                {
+                    sp.LungeT = 0.25f;
+                    if (M.Chance(0.4f)) { g.MaleEaten(); yield return Wait(1.5f); yield break; }
+                }
+                t += g.Dt; yield return null;
+            }
+            M.Log("MATE: he got away");
+        }
+    }
+}

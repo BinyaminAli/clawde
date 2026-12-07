@@ -1429,6 +1429,7 @@ namespace DeskSpider
             {
                 if (!Usable(w)) { MyWeb = null; sp.HasUp = false; yield break; }
                 sp.HasUp = true; sp.UpOverride = new V2(1, 0); sp.Facing = hubFacing;
+                if (g.MaleBusy) { sp.HasFocus = true; sp.Focus = g.Male.Pos; t = Math.Min(t, leave - 5); yield return null; continue; }   // a suitor plucking at the edge: she holds still and attends
                 var f = g.CaughtOn(w);
                 if (f != null && !f.Wrapped && ((g.Energy > 82 && Larder(w) >= 4) || g.Energy > 96))
                 {
@@ -1886,7 +1887,7 @@ namespace DeskSpider
             WetSilk(dt);
             UpdateFlies(dt);
             Sp.Update(dt);
-            Sp.UpdateShed(dt); UpdateHusks(dt); UpdateGrowth(dt); UpdateBrood(dt);
+            Sp.UpdateShed(dt); UpdateHusks(dt); UpdateGrowth(dt); UpdateBrood(dt); UpdateMale(dt);
             Br.Update(dt);
             NetUpdate(dt);
             if (Debug && FrameNo % 30 == 0 && File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "break.flag")))
@@ -2617,6 +2618,7 @@ namespace DeskSpider
             if (!Cv.Halo) DrawHusks();
             foreach (var f in Flies) DrawFly(f, sh, hh);
             if (!Cv.Halo) DrawSkins();
+            DrawMale(sh, hh);
             Sp.Draw(Cv, BodyColor(cSpider), cDim, hh, cSilk, sh);
             Sp.DrawExtras(Cv, cSpider, hh);
             DrawHud();

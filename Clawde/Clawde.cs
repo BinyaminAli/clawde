@@ -1860,6 +1860,7 @@ namespace DeskSpider
             streamItem = MacPlat.AddItem(menu, "Keep releasing flies", delegate { FlyStream = FlyStream > 0 ? 0 : 30; MacPlat.SetChecked(streamItem, FlyStream > 0); });
             MacPlat.AddItem(menu, "Build a web now", delegate { if (Br.BuildingWeb != null) M.Log("menu: already building"); else { Br.ForceBuild = true; Br.Restart(); } });
             MacPlat.AddItem(menu, "Invite a mate", delegate { InviteMate(); });
+            MacPlat.AddItem(menu, "Show/hide thoughts", delegate { ShowThoughts = !ShowThoughts; });
             MacPlat.AddItem(menu, "Skip ahead 6 hours", delegate { Send(new Dictionary<string, object> { { "type", "clock_test" } }); });
             MacPlat.AddItem(menu, "Change the weather", delegate { Send(new Dictionary<string, object> { { "type", "weather_test" } }); });
             MacPlat.AddItem(menu, "Clear all webs", delegate { ClearWebs(); });
@@ -1903,6 +1904,9 @@ namespace DeskSpider
             menu.Items.Add("Summon a wasp", null, delegate { Send(new Dictionary<string, object> { { "type", "spawn_creature" }, { "kind", "wasp" } }); });
             menu.Items.Add("Release a fly", null, delegate { if (Online) Send(new Dictionary<string, object> { { "type", "spawn_fly" } }); else SpawnFly(); });
             menu.Items.Add("Release 10 flies", null, delegate { ReleaseFlies(10); });
+            var thoughtsItem = new ToolStripMenuItem("Show thoughts") { Checked = true, CheckOnClick = true };
+            thoughtsItem.CheckedChanged += delegate { ShowThoughts = thoughtsItem.Checked; };
+            menu.Items.Add(thoughtsItem);
             menu.Items.Add("Fly window...", null, delegate { if (flyPanel == null || flyPanel.IsDisposed) flyPanel = new FlyPanel(this); flyPanel.Show(); flyPanel.Activate(); });
             menu.Items.Add("Build a web now", null, delegate { if (Br.BuildingWeb != null) M.Log("menu: already building"); else { Br.ForceBuild = true; Br.Restart(); } });
             menu.Items.Add("Invite a mate", null, delegate { InviteMate(); });
@@ -2007,6 +2011,7 @@ namespace DeskSpider
             RebuildActive();
             UpdateInput(dt);
             UpdateBond(dt);
+            UpdateThought(dt);
             // silk is stepped on a fixed 120 Hz clock so it hangs and falls the same on a 60, 100 or 144 Hz screen
             silkAcc = Math.Min(silkAcc + dt, 1 / 15f);
             while (silkAcc >= SilkStep) { WebStep(SilkStep); silkAcc -= SilkStep; }
@@ -2758,6 +2763,7 @@ namespace DeskSpider
                 DrawScene();
             }
             Cv.Halo = false;
+            DrawThought();
             if (hoverSpider || hoverSpring != null || dragSpider || dragNode != null) Cv.HitDisc(cursor, 12);
             Cv.Present(Form.Handle);
         }

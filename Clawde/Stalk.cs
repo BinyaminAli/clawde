@@ -53,7 +53,7 @@ namespace DeskSpider
             while (!sp.RouteDone)
             {
                 if (sp.Interrupted) yield break;
-                if ((why = PreyGone(id, out pf)) != null) { Halt(); M.Log("the " + kind + " " + why + " before I got there"); sp.HasFocus = false; yield break; }
+                if ((why = PreyGone(id, out pf)) != null) { Halt(); M.Log("the " + kind + " " + why + " before I got there"); g.Think("it got away"); sp.HasFocus = false; yield break; }
                 yield return null;
             }
             if (sp.RouteFailed || V2.Dist(sp.Pos, seg.At(stand)) > 30) { M.Log("couldn't reach the " + kind + " (" + (sp.RouteFailed ? "route failed" : (int)V2.Dist(sp.Pos, seg.At(stand)) + "px short") + ")"); sp.HasFocus = false; yield break; }
@@ -64,7 +64,7 @@ namespace DeskSpider
             for (int step = 0; step < 40; step++)
             {
                 if (sp.Interrupted) yield break;
-                if ((why = PreyGone(id, out pf)) != null) { M.Log("the " + kind + " " + why + " (it saw me)"); sp.HasFocus = false; yield break; }
+                if ((why = PreyGone(id, out pf)) != null) { M.Log("the " + kind + " " + why + " (it saw me)"); g.Think("it saw me..."); sp.HasFocus = false; yield break; }
                 if (g.Time - pf.T < 0.6f) lastSeen = g.Time;
                 if (g.Time - lastSeen > 4) { M.Log("lost sight of the " + kind); sp.HasFocus = false; yield break; }
                 float d = Math.Abs(sp.Pos.X - pf.Pos.X), dir = Math.Sign(pf.Pos.X - sp.Pos.X);
@@ -87,7 +87,7 @@ namespace DeskSpider
             yield return ClaimFly(id);
             if (!claimOk)
             {
-                M.Log("pounced at the " + kind + " and missed");
+                M.Log("pounced at the " + kind + " and missed"); g.Think("missed!");
                 sp.HasFocus = false;
                 yield return Still(M.R(1f, 2.5f));                    // sits a moment, as if surprised
                 yield break;

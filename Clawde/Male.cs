@@ -53,7 +53,7 @@ namespace DeskSpider
             Male = new Spider(this, BodyScale * 0.7f, new V2(x, pm.T + 20));
             Male.Mode = SMode.Fall; Male.Rope = true; Male.RopeP = new V2(x, pm.T); Male.RopeH = IntPtr.Zero; Male.RopeSide = 10; Male.RopeLen = 15; Male.RopeMode = 1;
             ms = MApproach; mt = 0; mTries = 0; mDecided = false; mTarget = null; mInvited = mForce; mForce = false; mInviteT = -1;
-            M.Log("MATE: a male abseils down, following the scent of her silk");
+            M.Log("MATE: a male abseils down, following the scent of her silk"); Think("a visitor?");
         }
 
         void MaleGo(Node n, float speed)
@@ -86,7 +86,7 @@ namespace DeskSpider
             if (Male == null) return;
             DropHusk(Male.Pos, "moth", true);
             Energy = Math.Min(100, Energy + 25);
-            M.Log("MATE: she caught the male and is feeding on him");
+            M.Log("MATE: she caught the male and is feeding on him"); Think("snack.");
             Male = null;
         }
 
@@ -142,7 +142,7 @@ namespace DeskSpider
                         bool receptive = mInvited ? Energy > 20 : (Energy > 40 && SacsLeft <= 0 && !M.Chance(0.25f));
                         if (!receptive)
                         {
-                            M.Log("MATE: she isn't receptive and rushes at him" + (Energy <= 40 ? " (hungry)" : ""));
+                            Think("go away!"); M.Log("MATE: she isn't receptive and rushes at him" + (Energy <= 40 ? " (hungry)" : ""));
                             MaleLeave(); Br.ChaseMale();
                         }
                         else
@@ -161,7 +161,7 @@ namespace DeskSpider
                 case MEnter:
                     if (Male.RouteDone)
                     {
-                        if (V2.Dist(Male.Pos, mTarget.P) < 22 * Male.S || V2.Dist(Male.Pos, Sp.Pos) < 30 * Sp.S) { ms = MMate; mt = 0; M.Log("MATE: mating"); }
+                        if (V2.Dist(Male.Pos, mTarget.P) < 22 * Male.S || V2.Dist(Male.Pos, Sp.Pos) < 30 * Sp.S) { ms = MMate; mt = 0; M.Log("MATE: mating"); Think("romance...", 4); }
                         else if (mTries > 3 || mt > 60) MaleLeave();
                         else MaleGo(mTarget, 40);
                     }

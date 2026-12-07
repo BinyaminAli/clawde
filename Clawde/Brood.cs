@@ -74,7 +74,7 @@ namespace DeskSpider
                             b.Home = new V2((float)Math.Cos(a) * r, (float)Math.Sin(a) * r * 0.8f + 6);
                             b.P = s.P + b.Home * 0.3f; s.Babies.Add(b);
                         }
-                        M.Log("BROOD: the egg sac hatched, " + n + " spiderlings cluster in a ball");
+                        M.Log("BROOD: the egg sac hatched, " + n + " spiderlings cluster in a ball"); Think("my babies!", 4);
                         SaveSelf();
                     }
                     continue;
@@ -179,14 +179,42 @@ namespace DeskSpider
             sac.Build = 1; sp.Wiggle = false;
             g.Gravid = 0; g.SacsLeft--; g.SaveSelf();
             M.Log("BROOD: egg sac finished, guarding it" + (g.SacsLeft > 0 ? " (eggs for " + g.SacsLeft + " more)" : ""));
-            t = 0; float guard = M.R(40, 90);
+            // guarding: not a statue. She stands over the sac, adds silk, turns to check around her, and goes
+            // back to her web early if she is hungry or feels prey hit it.
+            State = "guard";
+            t = 0; float guard = M.R(25, 45), next = M.R(3, 6);
+            var seg = g.NearestSeg(sp.Pos, 14);
             while (t < guard)
             {
                 if (sp.Interrupted) { sp.HasFocus = false; yield break; }
+                if (g.Energy < 40) { M.Log("BROOD: too hungry to keep guarding"); break; }
+                if (MyWeb != null && g.CaughtFresh(MyWeb) != null) { M.Log("BROOD: felt prey hit the web, leaving the sac"); break; }
                 sp.HasFocus = true; sp.Focus = sac.P;
+                next -= g.Dt;
+                if (next <= 0)
+                {
+                    next = M.R(3, 7);
+                    float r = M.R(0, 1);
+                    if (r < 0.35f)
+                    {
+                        State = "tend-sac";                  // another layer of fluffy silk over the eggs
+                        float tt = 0, dur = M.R(2f, 4f);
+                        while (tt < dur) { if (sp.Interrupted) { sp.Wiggle = false; yield break; } sp.Wiggle = true; sp.HasFocus = true; sp.Focus = sac.P; tt += g.Dt; t += g.Dt; yield return null; }
+                        sp.Wiggle = false; State = "guard";
+                    }
+                    else if (r < 0.7f && seg != null)
+                    {
+                        // a few steps round the sac to look the other way
+                        float here = seg.Along(sp.Pos), to = M.Clamp(here + M.R(-28, 28), seg.A + 6, seg.B - 6);
+                        yield return GoSurf(seg, to, 35);
+                        if (sp.Interrupted) yield break;
+                    }
+                    else { sp.HasFocus = false; yield return Wait(M.R(0.8f, 1.6f)); }   // looks around
+                }
                 t += g.Dt; yield return null;
             }
             sp.HasFocus = false;
+            M.Log("BROOD: leaving the sac to look after itself");
         }
     }
 }

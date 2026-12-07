@@ -90,7 +90,7 @@ namespace DeskSpider
 
     partial class Brain
     {
-        float greetCd = 60, typeHabit, stillT, freezeCd, boldCd;
+        float greetCd = 60, typeHabit, stillT, freezeCd, boldCd, stuckT; V2 stuckP;
         static readonly HashSet<string> easyStates = new HashSet<string> { "hub", "wander", "day-retreat", "groom", "patrol", "pluck" };
 
         // called from Mind (4x a second): the person at the desk
@@ -98,6 +98,17 @@ namespace DeskSpider
         {
             typeHabit = Math.Max(0, typeHabit - 0.25f / 600f);
             if (g.CursorVel.Len < 8) stillT += 0.25f; else stillT = 0;
+            // watchdog: whatever the reason, a spider that hasn't shifted in a couple of minutes goes and does something
+            if (V2.Dist(sp.Pos, stuckP) > 25 || Moulting || State == "harden" || State == "spin-sac" || State == "feed" || g.Male != null) { stuckP = sp.Pos; stuckT = g.Time; }
+            else if (g.Time - stuckT > 150 && BuildingWeb == null && Prio < 4)
+            {
+                M.Log("WATCHDOG: hadn't moved in " + (int)(g.Time - stuckT) + "s (state " + State + ", mood " + Mood + "), going for a walk");
+                stuckP = sp.Pos; stuckT = g.Time;
+                Cleanup(); stack.Clear(); waiting = false;
+                g.Explore(60); g.Think("bored. let's go");
+                stack.Push(Wander());
+                return true;
+            }
             if (Prio > 0 || BuildingWeb != null || !easyStates.Contains(State)) return false;
 
             // typing starts after a quiet spell: a buzz through the desk; it freezes, less so each time

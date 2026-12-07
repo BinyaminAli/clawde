@@ -1129,7 +1129,7 @@ namespace DeskSpider
             }
             if (best == null || bd > 450) yield break;
             yield return GoSurf(best, along, 80);
-            float t = 0, stay = M.R(60, 160);
+            float t = 0, stay = M.R(35, 90);
             while (t < stay && g.Light > 0.6f)
             {
                 if (sp.Interrupted || !Usable(w)) yield break;

@@ -330,12 +330,13 @@ namespace DeskSpider
             // anything brushing past right next to it always gets a flinch, whatever it is doing
             // while it is checking out a buzz (and just after) the pointer is "prey": only a real swipe scares it
             bool curious = State == "investigate" || g.Time - investigateEndT < 4;
-            if (d < 35 && v.Len > (curious ? 1200 : 600) && g.Time > flinchCd) { flinchCd = g.Time + 2f; sp.Flinch = 0.25f; }
+            if (d < 35 && v.Len > (curious ? 1200 : 600) * (1 + g.Trust) && g.Time > flinchCd) { flinchCd = g.Time + 2f; sp.Flinch = 0.25f; }
             if (Prio >= 4 || g.Time < startleCd) return false;
             if (curious && v.Len < 1400) return false;
-            if (d > 40 + 90 * startle) return false;                     // only a real lunge at it counts, not ordinary mouse traffic
-            if (closing < 550 + (1 - startle) * 600) return false;
+            if (d > (40 + 90 * startle) * (1 - 0.5f * g.Trust)) return false;   // a trusted pointer has to come much closer                     // only a real lunge at it counts, not ordinary mouse traffic
+            if (closing < (550 + (1 - startle) * 600) * (1 + g.Trust)) return false;
             startleCd = g.Time + 4f;
+            g.Betrayed(0.08f, "lunged at");
             if (BuildingWeb != null)
             {
                 // mid-construction: it stops dead, holds still, then carries on

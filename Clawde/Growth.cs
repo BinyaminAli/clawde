@@ -35,6 +35,7 @@ namespace DeskSpider
                 var d = J.Parse(File.ReadAllText(SelfPath));
                 Stage = Math.Max(1, Math.Min(AdultStage, J.I(d, "stage", 4)));
                 Growth = (float)J.D(d, "growth", 0);
+                Trust = (float)J.D(d, "trust", 0.15);
                 BroodLoad(d);
             }
             catch { }
@@ -44,7 +45,7 @@ namespace DeskSpider
         {
             try
             {
-                var d = new Dictionary<string, object> { { "stage", Stage }, { "growth", Math.Round(Growth, 3) } };
+                var d = new Dictionary<string, object> { { "stage", Stage }, { "growth", Math.Round(Growth, 3) }, { "trust", Math.Round(Trust, 3) } };
                 BroodSave(d);
                 File.WriteAllText(SelfPath, J.Str(d));
             }

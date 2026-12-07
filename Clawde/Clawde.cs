@@ -1784,6 +1784,7 @@ namespace DeskSpider
         float flyStreamAcc;
         public void ReleaseFlies(int n)
         {
+            HandFed(n);
             if (Online) Send(new Dictionary<string, object> { { "type", "spawn_flies" }, { "count", n } });
             else for (int i = 0; i < n; i++) SpawnFly();
         }
@@ -2005,6 +2006,7 @@ namespace DeskSpider
                     if (n.Pinned && !World.Track(ref n.P, n.Hwnd, n.Side)) { n.Pinned = false; n.Hwnd = IntPtr.Zero; }
             RebuildActive();
             UpdateInput(dt);
+            UpdateBond(dt);
             // silk is stepped on a fixed 120 Hz clock so it hangs and falls the same on a 60, 100 or 144 Hz screen
             silkAcc = Math.Min(silkAcc + dt, 1 / 15f);
             while (silkAcc >= SilkStep) { WebStep(SilkStep); silkAcc -= SilkStep; }
@@ -2113,7 +2115,7 @@ namespace DeskSpider
         {
             if (hoverSpider)
             {
-                dragSpider = true; grabOff = Sp.Pos - cursor; Sp.GrabTarget = Sp.Pos; Sp.StartGrab();
+                dragSpider = true; grabOff = Sp.Pos - cursor; Sp.GrabTarget = Sp.Pos; Sp.StartGrab(); Betrayed(0.2f, "picked up");
             }
             else if (hoverSpring != null && hoverSpring.Active)
             {

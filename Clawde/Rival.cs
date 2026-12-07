@@ -756,6 +756,7 @@ namespace DeskSpider
                 }
             }
             if (Danger()) return;
+            if (BondMind()) return;
             if (g.Rain > 0.35f && Prio < 2 && BuildingWeb == null && !g.Sheltered(sp.Pos) && g.Time > shelterCd)
             {
                 shelterCd = g.Time + 20;

@@ -1,0 +1,177 @@
+﻿// The spider and the person at the desk. It can't know what a mouse pointer is, but it can learn from experience:
+// a pointer that lingers nearby and never lunges becomes part of the furniture (and the flies seem to come with it),
+// while one that swipes at it or picks it up is remembered as a threat. It also feels the desk: typing is a
+// vibration that makes it freeze until it gets used to it, and a long quiet spell makes it bolder.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using SpiderShared;
+
+namespace DeskSpider
+{
+    partial class Game
+    {
+        public float Trust = 0.15f;                 // 0 wary .. 1 tame; saved with the spider
+        public float UserIdle;                      // seconds since the last keyboard or mouse input
+        public bool Typing;                         // input arriving while the pointer stays put
+        public float TypingStartT = -99, ReturnedT = -99, AwayFor;
+        float typingT, quietT = 999, trustSaveT, trustSaved = -1, statusT;
+        V2 idleCursor;
+
+#if MAC
+        [DllImport("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")]
+        static extern double CGEventSourceSecondsSinceLastEventType(int stateId, uint eventType);
+        static double SystemIdle() { try { return CGEventSourceSecondsSinceLastEventType(0, 0xFFFFFFFF); } catch { return 0; } }
+#else
+        [StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public uint cbSize, dwTime; }
+        [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
+        static double SystemIdle()
+        {
+            var li = new LASTINPUTINFO(); li.cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO));
+            if (!GetLastInputInfo(ref li)) return 0;
+            return Math.Max(0, (uint)Environment.TickCount - li.dwTime) / 1000.0;
+        }
+#endif
+
+        void UpdateBond(float dt)
+        {
+            float idle = (float)SystemIdle();
+            bool moved = V2.Dist(cursor, idleCursor) > 1; idleCursor = cursor;
+            if (idle < 0.4f && !moved && !MouseBusy) typingT = 1.5f; else typingT -= dt;   // keys, not the mouse
+            bool was = Typing; Typing = typingT > 0;
+            if (Typing && !was) { if (quietT > 20) TypingStartT = Time; quietT = 0; }
+            if (!Typing) quietT += dt;
+            if (UserIdle > 150 && idle < 1)
+            {
+                AwayFor = UserIdle; ReturnedT = Time;
+                M.Log("you're back after " + (int)(AwayFor / 60) + " min");
+            }
+            UserIdle = idle;
+
+            // a pointer that hangs around nearby, slow and harmless, slowly stops being frightening
+            if (!MouseBusy && V2.Dist(cursor, Sp.Pos) < 170 && cursorVel.Len < 160 && Br.Prio < 2) Trust = Math.Min(1, Trust + dt * 0.0008f);
+            trustSaveT -= dt;
+            if (trustSaveT <= 0 && selfLoaded) { trustSaveT = 60; if (Math.Abs(Trust - trustSaved) > 0.01f) { trustSaved = Trust; SaveSelf(); } }
+#if !MAC
+            statusT -= dt;
+            if (statusT <= 0 && tray != null) { statusT = 2; string s = Status(); if (tray.Text != s) tray.Text = s; }
+#endif
+        }
+
+        public void Betrayed(float amt, string why)
+        {
+            float old = Trust; Trust = Math.Max(0, Trust - amt);
+            if (old - Trust > 0.01f) M.Log("trust " + (int)(old * 100) + "% -> " + (int)(Trust * 100) + "% (" + why + ")");
+        }
+
+        // flies the user releases: food turns up when the hand is around
+        public void HandFed(int n) { Trust = Math.Min(1, Trust + 0.015f * Math.Min(n, 10)); }
+
+        public string Status()
+        {
+            string st = Br.State, doing;
+            if (st == "moult" || st == "premoult" || st == "harden") doing = "moulting";
+            else if (st == "stalk" || st == "creep" || st == "pounce" || st == "hunt") doing = "hunting";
+            else if (st == "feed") doing = "eating";
+            else if (st.StartsWith("build") || st == "survey") doing = "building";
+            else if (st == "greet") doing = "checking you out";
+            else if (st == "repair") doing = "mending the web";
+            else if (Male != null) doing = "courting";
+            else if (st == "day-retreat") doing = "resting";
+            else if (st == "wander") doing = "exploring";
+            else doing = "waiting";
+            string hunger = Energy < 30 ? "hungry" : Energy > 85 ? "full" : "fed";
+            string s = Name + ": " + doing + ", " + hunger + ", stage " + Stage + "/5, trusts you " + (int)(Trust * 100) + "%";
+            if (Gravid > 0.05f || SacsLeft > 0) s = Name + ": " + doing + ", " + (SacsLeft > 0 ? "carrying eggs" : hunger) + ", trusts you " + (int)(Trust * 100) + "%";
+            return s.Length > 63 ? s.Substring(0, 63) : s;
+        }
+    }
+
+    partial class Brain
+    {
+        float greetCd = 60, typeHabit, stillT, freezeCd, boldCd;
+        static readonly HashSet<string> easyStates = new HashSet<string> { "hub", "wander", "day-retreat", "groom", "patrol", "pluck" };
+
+        // called from Mind (4x a second): the person at the desk
+        bool BondMind()
+        {
+            typeHabit = Math.Max(0, typeHabit - 0.25f / 600f);
+            if (g.CursorVel.Len < 8) stillT += 0.25f; else stillT = 0;
+            if (Prio > 0 || BuildingWeb != null || !easyStates.Contains(State)) return false;
+
+            // typing starts after a quiet spell: a buzz through the desk; it freezes, less so each time
+            if (g.Time - g.TypingStartT < 0.3f && g.Time > freezeCd)
+            {
+                freezeCd = g.Time + 20;
+                if (typeHabit < 1.5f)
+                {
+                    sp.PauseT = M.R(0.8f, 2.2f) * (1 - typeHabit / 2f); sp.HasFocus = false;
+                    typeHabit += 0.35f;
+                    M.Log("felt the desk vibrate (typing), froze");
+                }
+                return false;
+            }
+            // you came back
+            if (g.Time - g.ReturnedT < 0.3f)
+            {
+                g.ReturnedT = -99;
+                Cleanup(); stack.Clear(); waiting = false;
+                if (g.Trust > 0.55f) { stack.Push(Wrap(Greet(true), 1, "greet")); }
+                else { M.Log("you're back: it goes still and watches"); stack.Push(Wrap(Still(M.R(2f, 5f)), 1, "wary")); }
+                return true;
+            }
+            // a quiet room makes it bold: it ranges further while nobody is at the desk
+            if (g.UserIdle > 180 && !g.Exploring && g.Time > boldCd)
+            {
+                boldCd = g.Time + 300; g.Explore(240);
+                M.Log("the desk has gone quiet; it ventures further");
+            }
+            // a trusted pointer resting nearby: worth a closer look
+            if (g.Trust > 0.5f && stillT > 2 && g.Time > greetCd && !g.MouseBusy)
+            {
+                float d = V2.Dist(g.CursorPos, sp.Pos);
+                if (d > 40 && d < 300 && M.Chance(0.25f + 0.5f * (g.Trust - 0.5f)))
+                {
+                    Cleanup(); stack.Clear(); waiting = false;
+                    stack.Push(Wrap(Greet(false), 1, "greet"));
+                    return true;
+                }
+                greetCd = g.Time + 8;
+            }
+            return false;
+        }
+
+        IEnumerator Greet(bool welcome)
+        {
+            State = "greet";
+            greetCd = g.Time + M.R(60, 150);
+            V2 c = g.CursorPos;
+            M.Log((welcome ? "you're back; " : "") + "it trusts you (" + (int)(g.Trust * 100) + "%) and comes over to inspect the pointer");
+            sp.HasFocus = true; sp.Focus = c;
+            yield return Wait(M.R(0.4f, 1f));
+            var w = MyWeb; Node best = null; float bd = float.MaxValue;
+            if (w != null && Usable(w)) foreach (var n in w.Nodes) if (n.Active) { float d = V2.Dist(n.P, c); if (d < bd) { bd = d; best = n; } }
+            if (best != null && bd < 110) { if (V2.Dist(best.P, sp.Pos) > 15) yield return GoNode(best, 45); }
+            else
+            {
+                var s = g.NearestSeg(c, 170);
+                if (s == null) { sp.HasFocus = false; yield break; }
+                yield return GoSurf(s, M.Clamp(s.Along(c), s.A + 8, s.B - 8), 55);
+            }
+            if (sp.Interrupted) yield break;
+            // forelegs up toward it, now and then a careful tap
+            float t = 0, dur = M.R(3f, 7f);
+            while (t < dur)
+            {
+                if (sp.Interrupted) yield break;
+                if (g.CursorVel.Len > 450) { M.Log("the pointer jerked; it backs off a little"); break; }
+                sp.HasFocus = true; sp.Focus = g.CursorPos;
+                if (V2.Dist(g.CursorPos, sp.Pos) < 45 * sp.S && M.Chance(g.Dt * 1.2f)) sp.LungeT = 0.12f;
+                t += g.Dt; yield return null;
+            }
+            sp.HasFocus = false;
+            g.Trust = Math.Min(1, g.Trust + 0.01f);
+        }
+    }
+}

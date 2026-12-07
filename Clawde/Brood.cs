@@ -1,0 +1,192 @@
+// Breeding, part 1: eggs and the nursery. A mated adult female that keeps feeding swells with eggs; when ready she
+// finds cover near her web, spins a silk cushion, lays, wraps the eggs in a fluffy sac and guards it for a while.
+// Much later the sac hatches into a golden ball of spiderlings that cling together, scatter when disturbed and
+// regroup, and finally drift away one by one on threads of gossamer.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using SpiderShared;
+
+namespace DeskSpider
+{
+    class Spiderling { public V2 P, V, Home; public bool Flying, Gone; public float T; }
+
+    class EggSac
+    {
+        public V2 Anchor, P; public float T, HatchT, Build = 1, BallT; public bool Hatched;
+        public List<Spiderling> Babies = new List<Spiderling>();
+        public float[] Fuzz;
+    }
+
+    partial class Game
+    {
+        public int SacsLeft; public float Gravid;               // eggs left from one mating, and how far the next batch has developed
+        public List<EggSac> Sacs = new List<EggSac>();
+        float scatterLogT;
+
+        public EggSac NewSac(V2 anchor, V2 p, float hatch)
+        {
+            var s = new EggSac(); s.Anchor = anchor; s.P = p; s.HatchT = hatch;
+            s.Fuzz = new float[18]; for (int i = 0; i < s.Fuzz.Length; i++) s.Fuzz[i] = M.R(0.6f, 1.25f);
+            Sacs.Add(s); return s;
+        }
+
+        // feeding while carrying eggs develops the next batch
+        void FeedEggs(float meal)
+        {
+            if (SacsLeft <= 0 || Gravid >= 1.2f) return;
+            float before = Gravid;
+            Gravid = Math.Min(1.2f, Gravid + meal / 8f);
+            if (before < 1 && Gravid >= 1) M.Log("BROOD: swollen with eggs, ready to lay");
+            SaveSelf();
+        }
+
+        void BroodSave(Dictionary<string, object> d)
+        {
+            d["sacs_left"] = SacsLeft; d["gravid"] = Math.Round(Gravid, 3);
+            var l = new List<object>();
+            foreach (var s in Sacs) if (!s.Hatched && s.Build >= 1) { l.Add(Math.Round(s.Anchor.X)); l.Add(Math.Round(s.Anchor.Y)); l.Add(Math.Round(s.P.X)); l.Add(Math.Round(s.P.Y)); l.Add(Math.Round(s.HatchT - s.T)); }
+            d["sacs"] = l;
+        }
+
+        void BroodLoad(Dictionary<string, object> d)
+        {
+            SacsLeft = J.I(d, "sacs_left", 0); Gravid = (float)J.D(d, "gravid", 0);
+            object o; if (!d.TryGetValue("sacs", out o) || !(o is System.Collections.IEnumerable)) return;
+            var v = new List<float>(); foreach (var x in (System.Collections.IEnumerable)o) v.Add(Convert.ToSingle(x));
+            for (int i = 0; i + 4 < v.Count; i += 5) NewSac(new V2(v[i], v[i + 1]), new V2(v[i + 2], v[i + 3]), Math.Max(30, v[i + 4]));
+        }
+
+        void UpdateBrood(float dt)
+        {
+            var V = World.V;
+            for (int si = Sacs.Count - 1; si >= 0; si--)
+            {
+                var s = Sacs[si]; s.T += dt;
+                if (!s.Hatched)
+                {
+                    if (s.Build >= 1 && s.T > s.HatchT)
+                    {
+                        s.Hatched = true; int n = M.Rng.Next(26, 42);
+                        for (int i = 0; i < n; i++)
+                        {
+                            var b = new Spiderling(); float a = M.R(0, 6.283f), r = M.R(2, 11);
+                            b.Home = new V2((float)Math.Cos(a) * r, (float)Math.Sin(a) * r * 0.8f + 6);
+                            b.P = s.P + b.Home * 0.3f; s.Babies.Add(b);
+                        }
+                        M.Log("BROOD: the egg sac hatched, " + n + " spiderlings cluster in a ball");
+                        SaveSelf();
+                    }
+                    continue;
+                }
+                s.BallT += dt;
+                V2 c = CursorPos; float cv = CursorVel.Len;
+                int alive = 0;
+                foreach (var b in s.Babies)
+                {
+                    if (b.Gone) continue; alive++; b.T += dt;
+                    if (b.Flying)
+                    {
+                        b.V += new V2(M.R(-20, 20), M.R(-12, 8)) * dt;
+                        b.P += b.V * dt;
+                        if (b.P.X < V.L - 40 || b.P.X > V.R + 40 || b.P.Y < V.T - 40 || b.T > 60) b.Gone = true;
+                        continue;
+                    }
+                    V2 home = s.P + b.Home;
+                    // a hand sweeping near the ball: the whole brood bursts outward on draglines, then creeps back
+                    if (V2.Dist(c, b.P) < 55 && cv > 150)
+                    {
+                        b.V += (b.P - c).Norm() * M.R(150, 300);
+                        if (Time > scatterLogT) { scatterLogT = Time + 5; M.Log("BROOD: the spiderlings scatter"); }
+                    }
+                    b.V += ((home - b.P) * 2.5f - b.V * 2.2f) * dt + new V2(M.R(-25, 25), M.R(-25, 25)) * dt;
+                    b.P += b.V * dt;
+                    // after a few days of clustering (minutes here) they disperse, each on its own thread
+                    if (s.BallT > 200 && M.Chance(dt / 70f))
+                    {
+                        b.Flying = true; b.T = 0;
+                        float dir = Math.Abs(Rain) < 0.1f && Math.Abs(Wind) > 1 ? Math.Sign(Wind) : (M.Chance(0.5f) ? 1 : -1);
+                        b.V = new V2(dir * M.R(20, 55), M.R(-55, -25));
+                    }
+                }
+                if (alive == 0 && s.BallT > 60) { if (s.T > s.HatchT + 900) Sacs.RemoveAt(si); }
+            }
+        }
+
+        void DrawBrood(uint sh)
+        {
+            foreach (var s in Sacs)
+            {
+                float S = Sp.S, r = 6.5f * S * Math.Max(0.15f, s.Build);
+                int a = s.Hatched ? 120 : 220;
+                uint cs = Canvas.Col(a, 238, 228, 200), th = Canvas.Col(110, 230, 230, 235);
+                Cv.Line(s.Anchor, s.P, th, sh);
+                Cv.Ellipse(s.P, new V2(1, 0), new V2(0, 1), r, r * 0.85f, 14, cs, sh);
+                for (int i = 0; i < s.Fuzz.Length; i++)
+                {
+                    float an = i * 6.283f / s.Fuzz.Length + s.Fuzz[i];
+                    V2 d = new V2((float)Math.Cos(an), (float)Math.Sin(an) * 0.85f);
+                    Cv.Line(s.P + d * (r * 0.35f), s.P + d * (r * s.Fuzz[i]), cs, 0);
+                }
+                foreach (var b in s.Babies)
+                {
+                    if (b.Gone) continue;
+                    uint cb = Canvas.Col(235, 240, 200, 60), cl = Canvas.Col(170, 90, 70, 30);
+                    Cv.Dot(b.P, cb, 0); Cv.Dot(b.P + new V2(1, 0), cb, 0);
+                    float w = (float)Math.Sin(b.T * 25 + b.Home.X) * 0.6f;
+                    Cv.Line(b.P + new V2(-1, -1), b.P + new V2(-3, -2 + w), cl, 0); Cv.Line(b.P + new V2(2, -1), b.P + new V2(4, -2 - w), cl, 0);
+                    Cv.Line(b.P + new V2(-1, 1), b.P + new V2(-3, 2 - w), cl, 0); Cv.Line(b.P + new V2(2, 1), b.P + new V2(4, 2 + w), cl, 0);
+                    if (b.Flying) Cv.Line(b.P, b.P + new V2(-b.V.X * 0.3f, -30), Canvas.Col(70, 236, 236, 242), 0);
+                }
+            }
+        }
+    }
+
+    partial class Brain
+    {
+        IEnumerator LayEggs()
+        {
+            State = "egg-site";
+            M.Log("BROOD: heavy with eggs, looking for a sheltered spot for the sac");
+            V2 from = MyWeb != null && MyWeb.Hub != null ? MyWeb.Hub.P : sp.Pos;
+            Seg best = null; float bd = float.MaxValue, along = 0;
+            foreach (var s in g.World.Segs)
+            {
+                if (!s.Hz || s.N.Y < 0.5f || s.Len < 40) continue;              // the underside of a window: a roof over the eggs
+                float a = M.Clamp(s.Along(from), s.A + 18, s.B - 18);
+                float d = V2.Dist(s.At(a), from);
+                if (d < bd) { bd = d; best = s; along = a; }
+            }
+            if (best != null && bd < 900)
+            {
+                yield return GoSurf(best, along, 70);
+                if (sp.Interrupted || !goOk) yield break;
+            }
+            State = "spin-sac";
+            M.Log("BROOD: spinning a silk cushion and laying eggs");
+            Halt();
+            V2 p = sp.Pos + sp.F * (11 * sp.S) + sp.U * (3 * sp.S);
+            V2 anchor = best != null && bd < 900 ? best.At(M.Clamp(best.Along(p), best.A, best.B)) : p - sp.U * (5 * sp.S);
+            var sac = g.NewSac(anchor, p, M.R(1200, 2400));
+            sac.Build = 0;
+            float t = 0, spin = M.R(18, 26);
+            while (t < spin)
+            {
+                if (sp.Interrupted) { if (sac.Build < 0.5f) g.Sacs.Remove(sac); else sac.Build = 1; sp.Wiggle = false; yield break; }
+                sp.Wiggle = true; sp.HasFocus = true; sp.Focus = sac.P; sac.Build = t / spin;
+                t += g.Dt; yield return null;
+            }
+            sac.Build = 1; sp.Wiggle = false;
+            g.Gravid = 0; g.SacsLeft--; g.SaveSelf();
+            M.Log("BROOD: egg sac finished, guarding it" + (g.SacsLeft > 0 ? " (eggs for " + g.SacsLeft + " more)" : ""));
+            t = 0; float guard = M.R(40, 90);
+            while (t < guard)
+            {
+                if (sp.Interrupted) { sp.HasFocus = false; yield break; }
+                sp.HasFocus = true; sp.Focus = sac.P;
+                t += g.Dt; yield return null;
+            }
+            sp.HasFocus = false;
+        }
+    }
+}

@@ -35,18 +35,26 @@ namespace DeskSpider
                 var d = J.Parse(File.ReadAllText(SelfPath));
                 Stage = Math.Max(1, Math.Min(AdultStage, J.I(d, "stage", 4)));
                 Growth = (float)J.D(d, "growth", 0);
+                BroodLoad(d);
             }
             catch { }
         }
 
         public void SaveSelf()
         {
-            try { File.WriteAllText(SelfPath, J.Str(new Dictionary<string, object> { { "stage", Stage }, { "growth", Math.Round(Growth, 3) } })); } catch { }
+            try
+            {
+                var d = new Dictionary<string, object> { { "stage", Stage }, { "growth", Math.Round(Growth, 3) } };
+                BroodSave(d);
+                File.WriteAllText(SelfPath, J.Str(d));
+            }
+            catch { }
         }
 
         // meals needed to reach the next moult grow with each stage
         public void AddGrowth(float meal)
         {
+            FeedEggs(meal);
             if (Stage >= AdultStage || Energy < 45) return;
             Growth = Math.Min(1.2f, Growth + meal / (5f + 2f * Stage));
             SaveSelf();

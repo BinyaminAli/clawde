@@ -58,6 +58,10 @@ namespace DeskSpider
             }
             string blf = System.IO.Path.Combine(BaseDir, "balloon_" + Name + ".flag");
             if (System.IO.File.Exists(blf)) { try { System.IO.File.Delete(blf); } catch { } M.Log("debug: go ballooning"); if (Br.MyWeb != null) { Abandon(Br.MyWeb); } Br.ForceBalloon = true; Br.Restart(); }
+            string mtf = System.IO.Path.Combine(BaseDir, "mate_" + Name + ".flag");
+            if (System.IO.File.Exists(mtf)) { try { System.IO.File.Delete(mtf); } catch { } SacsLeft = 2; Gravid = 1; M.Log("debug: mated and full of eggs"); }
+            string htf = System.IO.Path.Combine(BaseDir, "hatch_" + Name + ".flag");
+            if (System.IO.File.Exists(htf)) { try { System.IO.File.Delete(htf); } catch { } foreach (var s in Sacs) if (!s.Hatched && s.Build >= 1) s.T = s.HatchT; M.Log("debug: hatch now"); }
             string kf = System.IO.Path.Combine(BaseDir, "carry_" + Name + ".flag");
             if (System.IO.File.Exists(kf) && carryT <= 0)
             {

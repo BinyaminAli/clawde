@@ -1145,6 +1145,7 @@ namespace DeskSpider
             {
                 yield return null;
                 if (g.ReadyToMoult && g.Energy > 40 && BuildingWeb == null) { yield return Moult(); continue; }
+                if (g.Gravid >= 1 && g.Energy > 40 && BuildingWeb == null) { yield return LayEggs(); continue; }
                 // carried or fallen far from its web: a spider has no map of the desktop, so the old web is lost
                 if (g.DisplacedT > seenDisplacedT)
                 {
@@ -1555,7 +1556,7 @@ namespace DeskSpider
                     else { var lg = sp.Legs[M.Rng.Next(8)]; if (!lg.Lost) lg.Twitch = M.R(0.3f, 0.6f); }
                 }
                 t += g.Dt;
-                if (t > leave || g.ReadyToMoult) { sp.HasUp = false; yield break; }
+                if (t > leave || g.ReadyToMoult || g.Gravid >= 1) { sp.HasUp = false; yield break; }
                 yield return null;
             }
         }
@@ -1885,7 +1886,7 @@ namespace DeskSpider
             WetSilk(dt);
             UpdateFlies(dt);
             Sp.Update(dt);
-            Sp.UpdateShed(dt); UpdateHusks(dt); UpdateGrowth(dt);
+            Sp.UpdateShed(dt); UpdateHusks(dt); UpdateGrowth(dt); UpdateBrood(dt);
             Br.Update(dt);
             NetUpdate(dt);
             if (Debug && FrameNo % 30 == 0 && File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "break.flag")))
@@ -2612,6 +2613,7 @@ namespace DeskSpider
                 if (w.Deco != null && !w.Abandoned && w.Hub != null && w.Hub.Active)
                     for (int i = 0; i + 1 < Math.Min(w.DecoN, w.Deco.Count); i += 2) Cv.Line(w.Hub.P + w.Deco[i], w.Hub.P + w.Deco[i + 1], cSilk, sh);
             if (Gossamer > 0 && !Cv.Halo) DrawGossamer(sh);
+            if (!Cv.Halo) DrawBrood(sh);
             if (!Cv.Halo) DrawHusks();
             foreach (var f in Flies) DrawFly(f, sh, hh);
             if (!Cv.Halo) DrawSkins();

@@ -20,7 +20,9 @@ namespace DeskSpider
 {
     partial class Web
     {
-        public bool Advanced;
+        public bool Advanced, Tangle; public string Variant = "orb";
+        public List<Spring[]> Chords = new List<Spring[]>();    // cobweb: [A-M, M-B] pairs laid as one thread, in build order
+        public List<Spring> HubLines = new List<Spring>(), Gumfoot = new List<Spring>();
         // Silk ages: the glue on the capture spiral dries and picks up dust, so an old web catches less and looks
         // greyer. Real orb weavers eat and rebuild theirs most evenings for exactly this reason.
         public float Wear;
@@ -34,6 +36,7 @@ namespace DeskSpider
 
         Web Design(V2[] V, IntPtr[] vh, int[] vs, bool[] surf, IntPtr[] eh, int[] es, V2 hub)
         {
+            if (IsCobweb) return MakeTangle(V, vh, vs, surf, eh, es, hub);
             return LegacyWebs ? MakeWeb(V, vh, vs, surf, eh, es, hub) : MakeWebAdvanced(V, vh, vs, surf, eh, es, hub);
         }
 
@@ -53,7 +56,11 @@ namespace DeskSpider
             var w = new Web(); w.Advanced = true; int m = V.Length;
             // hub raised toward the top of the frame
             float top = float.MaxValue, bot = float.MinValue; foreach (var p in V) { top = Math.Min(top, p.Y); bot = Math.Max(bot, p.Y); }
-            V2 hub = new V2(hub0.X, hub0.Y - (hub0.Y - top) * 0.28f);
+            // every web a little different: hub height, spoke count, mesh, and now and then an open sector
+            float raise = M.R(0.15f, 0.38f), radMul = M.R(0.8f, 1.2f), spcMul = M.R(0.9f, 1.2f) * (1.15f - 0.3f * Tidy);
+            bool sector = M.Chance(0.25f);
+            w.Variant = "orb";
+            V2 hub = new V2(hub0.X, hub0.Y - (hub0.Y - top) * raise);
             if (!InPoly(V, hub) || hub.Y - top < 30) hub = hub0;
 
             w.Verts = new List<Node>();
@@ -70,7 +77,7 @@ namespace DeskSpider
                 total += L[i]; maxR = Math.Max(maxR, L[i]);
             }
             float rim = total * 6.2832f / S;
-            int N = (int)M.Clamp(rim / 30f, 14, 30);
+            int N = (int)M.Clamp(rim / 30f * radMul, 12, 34);
             var ang = new List<float>();
             float step = total / N, acc = M.R(0, step), run = 0;
             for (int i = 0; i < S && ang.Count < N; i++)
@@ -122,7 +129,16 @@ namespace DeskSpider
             }
 
             // where each kind of thread crosses each radial
-            float spc = M.Clamp(maxR / 17f, 6.5f, 10f), stickyMin = 24, auxSpc = spc * 3.3f;
+            float spc = M.Clamp(maxR / 17f, 6.5f, 10f) * spcMul, stickyMin = 24, auxSpc = spc * 3.3f;
+            if (Stage <= 2) spc *= 0.8f;                                   // youngsters spin small, fine-meshed webs
+            // the open sector faces the nearest upper corner, where a spider of this habit would keep its retreat
+            float secAng = 0, secHalf = 0.42f;
+            if (sector)
+            {
+                V2 corner = V[0]; foreach (var p in V) if (p.Y - Math.Abs(p.X - hub.X) * 0.3f < corner.Y - Math.Abs(corner.X - hub.X) * 0.3f) corner = p;
+                secAng = (float)Math.Atan2(corner.Y - hub.Y, corner.X - hub.X); w.Variant = "orb with an open sector";
+            }
+            Func<float, bool> inSector = delegate (float a) { if (!sector) return false; float d = Math.Abs((float)Math.IEEERemainder(a - secAng, 6.2832)); return d < secHalf; };
             // the outline the capture rows follow: an egg fitted inside the frame (its own radius up, down, left and
             // right of the hub), clipped by the frame. Corners beyond it stay open, crossed only by radials.
             int eE; float uE;
@@ -139,6 +155,7 @@ namespace DeskSpider
             {
                 if (!ok[k] || radEnd[k] == null) continue;
                 float Lk = len[k], margin = M.Clamp(Lk * 0.06f, 6, 14), outline = Math.Min(Lk, egg(dirs[k]) * 1.04f) - margin;
+                if (Stage <= 2) outline = Math.Min(outline, 50 + 30 * Stage);
                 var marks = new List<KeyValuePair<float, long>>();     // radius -> tag (kind*1e6 + index)
                 for (int h = 0; h < hubR.Length; h++) if (hubR[h] < Lk * 0.5f) marks.Add(new KeyValuePair<float, long>(hubR[h], 0 * 1000000L + h));
                 for (int i = 0; ; i++)
@@ -213,7 +230,8 @@ namespace DeskSpider
                 {
                     Node a = at(stickNode, i, k), b = k < N - 1 ? at(stickNode, i, k + 1) : at(stickNode, i + 1, 0);
                     if (a != null) anyNode = true;
-                    segOk[k] = a != null && b != null; if (segOk[k]) cnt++;
+                    segOk[k] = a != null && b != null && !inSector(ang[k] + (k < N - 1 ? (float)Math.IEEERemainder(ang[k + 1] - ang[k], 6.2832) : (float)Math.IEEERemainder(ang[0] - ang[k], 6.2832)) * 0.5f);
+                    if (segOk[k]) cnt++;
                 }
                 if (!anyNode) break;
                 if (cnt == 0) continue;

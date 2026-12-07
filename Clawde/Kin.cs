@@ -117,7 +117,7 @@ namespace DeskSpider
         public List<Member> Family()
         {
             var l = new List<Member>();
-            var me = new Member { Name = Name, Stage = Stage, Words = TraitWords(), Status = "here", Child = false };
+            var me = new Member { Name = Name, Stage = Stage, Words = SpeciesName(Species) + "; " + TraitWords(), Status = "here", Child = false };
             me.Meals = Sum(Path.Combine(BaseDir, "clawde_journal_" + Name + ".json"), "ate_"); me.Webs = Sum(Path.Combine(BaseDir, "clawde_journal_" + Name + ".json"), "webs");
             l.Add(me);
             foreach (var k in Kids)
@@ -128,7 +128,8 @@ namespace DeskSpider
                     var d = J.Parse(File.ReadAllText(Path.Combine(BaseDir, "clawde_self_" + k + ".json")));
                     m.Stage = J.I(d, "stage", 1);
                     var t = J.Get(d, "traits") as Dictionary<string, object>;
-                    if (t != null) m.Words = TraitWords((float)J.D(t, "bold", .5), (float)J.D(t, "restless", .5), (float)J.D(t, "tidy", .5), (float)J.D(t, "social", .5));
+                    m.Words = SpeciesName(SpeciesOf(k)) + (Adopted.Contains(k) ? " (adopted)" : "");
+                    if (t != null) m.Words += "; " + TraitWords((float)J.D(t, "bold", .5), (float)J.D(t, "restless", .5), (float)J.D(t, "tidy", .5), (float)J.D(t, "social", .5));
                 }
                 catch { }
                 string jp = Path.Combine(BaseDir, "clawde_journal_" + k + ".json");
@@ -179,11 +180,11 @@ namespace DeskSpider
         public void ShowFamily()
         {
             if (famWin != null && !famWin.IsDisposed) { famWin.Close(); }
-            var f = new Form { Text = Name + "'s family", Width = 640, Height = 300, StartPosition = FormStartPosition.CenterScreen, ShowIcon = false, BackColor = bg, ForeColor = fg };
+            var f = new Form { Text = Name + "'s family", Width = 700, Height = 300, StartPosition = FormStartPosition.CenterScreen, ShowIcon = false, BackColor = bg, ForeColor = fg };
             famWin = f;
             var lv = new ListView { View = View.Details, FullRowSelect = true, Dock = DockStyle.Fill, BackColor = bg, ForeColor = fg, BorderStyle = BorderStyle.None,
                                     Font = new Font("Segoe UI", 9.5f), HeaderStyle = ColumnHeaderStyle.Nonclickable, MultiSelect = false };
-            lv.Columns.Add("Name", 140); lv.Columns.Add("", 80); lv.Columns.Add("Personality", 210); lv.Columns.Add("Meals", 60); lv.Columns.Add("Webs", 55); lv.Columns.Add("", 60);
+            lv.Columns.Add("Name", 140); lv.Columns.Add("", 80); lv.Columns.Add("Kind and personality", 260); lv.Columns.Add("Meals", 60); lv.Columns.Add("Webs", 55); lv.Columns.Add("", 60);
             var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6), BackColor = bg };
             var close = new Button { Text = "Close", Width = 80, FlatStyle = FlatStyle.Flat };
             var ren = new Button { Text = "Rename...", Width = 90, FlatStyle = FlatStyle.Flat, BackColor = accent, ForeColor = Color.White, Enabled = false };

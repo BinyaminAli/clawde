@@ -118,18 +118,25 @@ namespace DeskSpider
             }
 
             // 4. bite, a quick wrap, and feed right there on the edge
-            State = "feed";
             M.Log("caught a " + kind + " on the window edge");
+            g.Journal.Count("stalks");
+            yield return FeedOn(id, kind);
+        }
+
+        // after a successful claim off the web: bite, a quick wrap, and feed where it is
+        IEnumerator FeedOn(int id, string kind)
+        {
+            State = "feed";
             var f = new Fly(); f.NetId = id; f.Kind = kind; f.P = sp.Pos; f.Carried = true; f.Taken = true;
             g.Flies.Add(f);
-            float t = 0, wrapT = 1.2f;
+            float t = 0, wrapT = g.IsJumper ? 0.3f : 1.2f;                   // jumping spiders just bite and hold on
             while (t < wrapT)
             {
                 if (sp.Interrupted) yield break;
-                sp.HasFocus = true; sp.Focus = f.P; sp.Wiggle = true; f.Wrap = t / wrapT;
+                sp.HasFocus = true; sp.Focus = f.P; sp.Wiggle = true; f.Wrap = g.IsJumper ? 0 : t / wrapT;
                 t += g.Dt; yield return null;
             }
-            f.Wrapped = true; f.Wrap = 1; sp.Wiggle = false;
+            f.Wrapped = !g.IsJumper; f.Wrap = g.IsJumper ? 0 : 1; sp.Wiggle = false;
             t = 0; float eatT = Math.Max(2.4f, (float)Rules.EatTime + 0.8f - wrapT) + (kind == "moth" ? 1.5f : kind == "gnat" ? -0.6f : 0);
             g.Track("eating the " + kind, () => State == "feed" ? t / eatT : -1);
             while (t < eatT)
@@ -144,7 +151,6 @@ namespace DeskSpider
             g.AddGrowth(Game.PreyMeal(kind));
             g.Journal.Ate(kind);
             M.Log("ate the " + kind + " and dropped the husk");
-            g.Journal.Count("stalks");
             State = "groom";
             sp.Wiggle = true; sp.HasFocus = true; sp.Focus = sp.Pos + sp.F * (6 * sp.S);
             yield return Wait(M.R(1.2f, 2.5f));

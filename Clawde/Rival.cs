@@ -107,7 +107,7 @@ namespace DeskSpider
 
     class Creature { public int Id; public string Kind, State, Sense; public V2 Pos, Vel; public float SeenT; }
 
-    class PFly { public string Kind = "fly"; public int Id; public V2 Pos; public string State, Sense, Web; public int Owner = -1, Spring = -1, Claimant = -1; public float St, T; }
+    class PFly { public string Kind = "fly"; public int Id; public V2 Pos; public string State, Sense, Web; public int Owner = -1, Spring = -1, Claimant = -1; public float St, T; public V2 Vel; }
 
     // ------------------------------------------------------------------ game side
     partial class Game
@@ -340,6 +340,7 @@ namespace DeskSpider
             {
                 var d = fo as Dictionary<string, object>; if (d == null) continue;
                 var pf = new PFly(); pf.Id = J.I(d, "id", -1); double x, y; J.Vec(J.Get(d, "pos"), out x, out y); pf.Pos = new V2((float)x, (float)y);
+                double vx, vy; if (J.Vec(J.Get(d, "vel"), out vx, out vy)) pf.Vel = new V2((float)vx, (float)vy);
                 pf.Kind = J.S(d, "kind") ?? "fly"; pf.State = J.S(d, "state"); pf.Sense = J.S(d, "sense"); pf.Owner = J.I(d, "owner", -1); pf.Web = J.S(d, "web");
                 pf.Spring = J.I(d, "spring", -1); pf.St = (float)J.D(d, "st", 0); pf.Claimant = J.I(d, "claimant", -1); pf.T = Time;
                 SeenFlies[pf.Id] = pf;

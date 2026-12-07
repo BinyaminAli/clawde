@@ -37,7 +37,8 @@ namespace DeskSpider
                 Growth = (float)J.D(d, "growth", 0);
                 Trust = (float)J.D(d, "trust", 0.15);
                 LegacyWebs = J.B(d, "legacy_webs");
-                BroodLoad(d); FamilyLoad(d); TraitsLoad(d);
+                BroodLoad(d); FamilyLoad(d); TraitsLoad(d); SpeciesLoad(d);
+                var rc = J.A(J.Get(d, "rgb")); if (rc != null && rc.Length == 3 && !ArgColor) { Rgb = new int[] { (int)J.Num(rc[0], 0), (int)J.Num(rc[1], 0), (int)J.Num(rc[2], 0) }; savedRgb = true; ApplyColor(); }
                 if (J.Get(d, "traits") == null) SaveSelf();
             }
             catch { }
@@ -48,7 +49,8 @@ namespace DeskSpider
             try
             {
                 var d = new Dictionary<string, object> { { "stage", Stage }, { "growth", Math.Round(Growth, 3) }, { "trust", Math.Round(Trust, 3) }, { "legacy_webs", LegacyWebs } };
-                BroodSave(d); FamilySave(d); if (traitsSet) TraitsSave(d);
+                BroodSave(d); FamilySave(d); if (traitsSet) TraitsSave(d); SpeciesSave(d);
+                if (savedRgb) d["rgb"] = Rgb;
                 File.WriteAllText(SelfPath, J.Str(d));
             }
             catch { }
@@ -70,7 +72,7 @@ namespace DeskSpider
 
         void UpdateGrowth(float dt)
         {
-            if (!selfLoaded) { LoadSelf(); if (Math.Abs(Sp.S - BodyScale) > 0.01f) Sp.SetScale(BodyScale); }
+            if (!selfLoaded) { if (ArgSpecies != null) Species = ArgSpecies; LoadSelf(); Sp.SetScale(BodyScale); }
             if (SoftT > 0) SoftT -= dt;
             for (int i = Skins.Count - 1; i >= 0; i--)
             {

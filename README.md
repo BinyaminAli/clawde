@@ -31,7 +31,7 @@ To also start it whenever you sign in:
 
 Right-click the spider and choose **Check for updates**, or run `%LOCALAPPDATA%\Clawde\update.ps1`. Updating keeps the spider's memory.
 
-**Saves:** the spider's life (growth, trust, eggs, children, journal, rival memories) is saved beside the app and carries on between runs and updates. To begin again from a tiny spiderling, right-click it and choose **Start over (reset)...**. This can't be undone.
+**Saves:** the spider's life (growth, trust, eggs, children, journal, rival memories) is saved beside the app and carries on between runs and updates. To begin again from a tiny spiderling, right-click it and choose **Start over as** and pick a species. This can't be undone.
 
 ## Using it
 
@@ -53,6 +53,13 @@ Right-click the spider and choose **Check for updates**, or run `%LOCALAPPDATA%\
   - when full, it stores wrapped prey for later;
   - prey varies: flies, quick gnats (a snack), moths (a big meal, mostly at night) and the odd wasp, which it cuts loose rather than tackle;
   - stalks flies that land on window edges and the taskbar.
+- **Species:**
+  - **orb weaver** (Clawde): wheel-shaped orb webs;
+  - **cobweb spider**: a tangle of threads in a corner with a retreat at the top and sticky gumfoot lines anchored to the surface below;
+  - **jumping spider**: no web. Big front eyes; it watches your pointer, stalks resting flies and leaps onto flying ones.
+
+  **Adopt a spider** (right-click) brings one of another species to live alongside the family.
+- **Web variety:** no two orb webs are the same. Hub height, spoke count and mesh vary, tidy spiders spin finer meshes, young spiders spin small fine webs, and some webs have an open sector.
 - **Personality:** each spider is born bold or shy, restless or a homebody, tidy or scruffy, sociable or a loner. It changes how close you can get, how often it goes out, how soon it mends or rebuilds, and how often it visits family. Children inherit their mother's temperament, give or take.
 - **Family:** one spiderling from each egg sac stays and grows up nearby. When one stays you get a notification: click it to name the spiderling, or rename it later from **Family...**, which also lists each relative's stage, personality, meals and webs. Relatives visit each other's webs and say hello.
 - **Photos:** **Save a photo of the web** writes a large PNG of the current web, with the spider on it, to `Pictures\Clawde`.

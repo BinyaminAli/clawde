@@ -21,7 +21,8 @@ namespace DeskSpider
 
         static readonly Dictionary<string, string> stateThoughts = new Dictionary<string, string>
         {
-            { "pluck", "testing the lines" }, { "patrol", "patrolling" }, { "groom", "cleaning up" },
+            { "pluck", "testing the lines" }, { "build-tangle", "spinning a tangle" }, { "build-gumfoot", "sticky lines down" }, { "build-retreat", "making a retreat" },
+            { "track", "eyes on it..." }, { "bask", "basking" }, { "patrol", "patrolling" }, { "groom", "cleaning up" },
             { "decorate", "decorating!" }, { "drink", "sip sip" }, { "hunt", "food!" }, { "wander", "exploring" },
             { "day-retreat", "too bright. nap" }, { "survey", "nice spot?" }, { "build-frame", "building a web" },
             { "build-radials", "laying spokes" }, { "build-spiral", "sticky spiral" }, { "repair", "fixing that" },

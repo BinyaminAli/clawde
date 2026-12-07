@@ -16,7 +16,7 @@ namespace DeskSpider
         public bool IsChild { get { return ArgChild; } }
         public List<string> Kids = new List<string>();
         public const int MaxKids = 3;
-        HashSet<string> kin;
+        HashSet<string> kin; readonly HashSet<string> laterKin = new HashSet<string>();
         float parentCheckT = 3;
         static readonly string[] kidNames = { "Jr", "Pip", "Nib", "Bit", "Dot" };
 
@@ -26,6 +26,7 @@ namespace DeskSpider
             {
                 if (kin == null) { kin = new HashSet<string>(); foreach (var k in ArgKin.Split('|')) if (k.Length > 0 && k != Name) kin.Add(k); }
                 foreach (var k in Kids) kin.Add(k);
+                foreach (var k in laterKin) if (k != Name) kin.Add(k);
                 return kin;
             }
         }
@@ -77,6 +78,17 @@ namespace DeskSpider
                     bool alive = false;
                     try { alive = ArgParent > 0 && !Process.GetProcessById(ArgParent).HasExited; } catch { }
                     if (!alive) { M.Log("mother is gone; closing"); SaveSelf(); Environment.Exit(0); }
+                    // brothers and sisters who arrived after I was started: read them off mother's save
+                    try
+                    {
+                        var ks = ArgKin.Split('|'); string mum = ks.Length > 0 ? ks[ks.Length - 1] : null;
+                        if (mum != null)
+                        {
+                            var md = J.Parse(File.ReadAllText(Path.Combine(BaseDir, "clawde_self_" + mum + ".json")));
+                            foreach (var o in J.A(J.Get(md, "kids")) ?? new object[0]) { var k = o as string; if (k != null && k != Name && laterKin.Add(k)) { kin = null; M.Log("family: " + k + " is family too"); } }
+                        }
+                    }
+                    catch { }
                     if (File.Exists(CmdPath(Name))) { try { File.Delete(CmdPath(Name)); } catch { } M.Log("mother asked me to close (renaming)"); SaveSelf(); Environment.Exit(0); }
                 }
                 return;
@@ -92,7 +104,7 @@ namespace DeskSpider
             return Name + " " + (Kids.Count + 1);
         }
 
-        public bool WantsKid { get { return !IsChild && Kids.Count < MaxKids; } }
+        public bool WantsKid { get { return !IsChild && HatchedKids < MaxKids; } }
 
         public void AdoptKid(V2 at)
         {
@@ -127,6 +139,7 @@ namespace DeskSpider
                 string args = "--name \"" + name + "\" --color " + r + "," + gg + "," + b + " --child --nosplash --parent " + Process.GetCurrentProcess().Id
                             + " --kin \"" + string.Join("|", kinList.ToArray()) + "\"";
                 if (Plat.Profile != null) args += " --profile \"" + Plat.Profile + "\"";
+                args += " --species " + SpeciesOf(name);
                 if (hasAt) args += " --at " + (int)at.X + "," + (int)at.Y;
                 var psi = new ProcessStartInfo(exe, args); psi.UseShellExecute = false; psi.WorkingDirectory = Path.GetDirectoryName(exe);
                 Process.Start(psi);

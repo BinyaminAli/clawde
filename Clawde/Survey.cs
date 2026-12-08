@@ -40,8 +40,51 @@ namespace DeskSpider
         }
         public float SightRange { get { return IsJumper ? 430 : IsHouse ? 300 : IsCellar ? 220 : 260; } }
 
+        // windows changing: as soon as they settle, it re-checks whatever it was planning against the new layout
+        bool quietSite; long winSig; float winMovedT = -1; bool winPending;
+        void WatchWindows()
+        {
+            long sig = World.Wins.Count;                        // (the same windows in a different stacking order don't count)
+            foreach (var w in World.Wins) sig += ((long)w.R.L * 7 + w.R.T * 13 + w.R.R * 17 + w.R.B * 19) * 1000003L ^ w.H.ToInt64();
+            if (sig != winSig) { winSig = sig; winPending = true; winMovedT = Time; return; }
+            if (!winPending || Time - winMovedT < 0.25f || Br == null) return;
+            winPending = false;
+            var bw = Br.BuildingWeb;
+            if (bw != null && !PlanClear(bw))
+            {
+                bool laid = bw.ActiveCount() > 0;
+                M.Log("SITE: a window has come over where it meant to build; " + (laid ? "leaving that start and " : "") + "rethinking");
+                Br.Restart();                                   // (aborts the build)
+                if (Br.MyWeb == bw && !bw.Grows) { Abandon(bw); Br.MyWeb = null; }
+                else if (!laid) { Webs.Remove(bw); if (Br.MyWeb == bw) Br.MyWeb = null; }
+                Br.ReplanNow = true;
+                if (bw.Target > 0) ProjectTarget = bw.Target;      // same ambition, somewhere else
+            }
+            // what it's thinking of shown fresh at once, not whenever it next gets round to it
+            if (Br.MyWeb != null && Br.MyWeb.Complete && Br.MyWeb.Hub != null) { var pr = Propose(Br.MyWeb, Br.MyWeb.Grows); GrowProps = pr.Count > 40 ? pr.GetRange(0, 40) : pr; }
+            else if (Br.BuildingWeb == null && Br.MyWeb == null && ShowKnow) { float keep = Project; quietSite = true; try { FindSite(Sp); } finally { quietSite = false; } ProjectTarget = keep; }
+        }
+
+        // nothing it hasn't built yet now lies under a window
+        public bool PlanClear(Web w)
+        {
+            foreach (var n in w.Nodes) if (!n.Active && Covered(n.P)) return false;   // (silk already laid stays where it is)
+            return true;
+        }
+        public bool Covered(V2 p)
+        {
+            foreach (var win in World.Wins)
+            {
+                if (win.Cls == "Shell_TrayWnd" || win.Cls == "Shell_SecondaryTrayWnd") continue;
+                var R = win.R;
+                if (p.X > R.L + 3 && p.X < R.R - 3 && p.Y > R.T + 3 && p.Y < R.B - 3) return true;
+            }
+            return false;
+        }
+
         void UpdateSurvey(float dt)
         {
+            WatchWindows();
             surveyT -= dt; if (surveyT > 0) return; surveyT = 0.5f;
             float R = SightRange * (0.7f + 0.3f * Sp.S);
             foreach (var s in World.Segs)
@@ -328,7 +371,7 @@ namespace DeskSpider
                 designed.Add(new KeyValuePair<Cand, Web>(c, w)); total += c.Score;
             }
             foreach (var c in cands) SiteNotes.Add(new SiteNote { Poly = c.Poly, Hub = c.Hub, Score = c.Score, Kind = c.Kind });
-            if (Debug) M.Log("SITE: " + cands.Count + " candidates from " + segs.Count + " known surfaces, target " + (int)target + "px, silk " + (int)Silk + "/" + (int)SilkCap);
+            if (Debug && !quietSite) M.Log("SITE: " + cands.Count + " candidates from " + segs.Count + " known surfaces, target " + (int)target + "px, silk " + (int)Silk + "/" + (int)SilkCap);
             if (total <= 0) { SiteWhy = "nothing good enough"; return null; }
             float pick = M.R(0, total);
             foreach (var kv in designed)
@@ -339,7 +382,7 @@ namespace DeskSpider
                     kv.Value.Target = Project;
                     SiteWhy = kv.Key.Why; LastFit = (float)Math.Exp(-Math.Abs(Math.Log(kv.Key.Size / target)) * 1.1f);
                     foreach (var n in SiteNotes) if (n.Poly == kv.Key.Poly) n.Chosen = true;
-                    M.Log("SITE chosen: " + SiteWhy + " at " + (int)kv.Key.Hub.X + "," + (int)kv.Key.Hub.Y);
+                    if (!quietSite) M.Log("SITE chosen: " + SiteWhy + " at " + (int)kv.Key.Hub.X + "," + (int)kv.Key.Hub.Y);
                     return kv.Value;
                 }
             }

@@ -79,10 +79,9 @@ were *slack* (rest length 30% longer than the thread), not over-stretched. So th
 up. The template laid the tube at natural length while the ties around it were pulled 3–6% tighter,
 which slackened the tube, and the sheet hung off a few taut lines. Nothing ever took up slack.
 
-**Windows are solid.** A window dragged into a web shoves the silk out ahead of its edge (a few px a
-step). Threads strain and the overstretched ones snap. Once the window stops, the spider looks the
-web over, takes up the slack and restarts its build cycle. Maximised and full-screen windows don't
-push; the web is just behind them.
+**Windows changing.** As soon as windows settle after a move, it re-checks what it was planning.
+If a window now covers part of a planned web it hasn't laid yet, it drops that plan and picks a site
+straight away, with the same ambition. The thinking overlay refreshes at the same moment.
 
 ### Phase 3: continuous development
 A finished web keeps changing. It extends toward regions where prey keeps passing uncaught, adds

@@ -414,6 +414,7 @@ namespace DeskSpider
         IEnumerator LayProp(Web w, Prop p, Action<bool> done)
         {
             done(false);
+            if ((p.Kind == "bridge" && g.Covered(p.FromP)) || (p.To == null && g.Covered(p.ToP))) yield break;   // a window's there now
             if (p.Kind == "weave") { IEnumerator wv = LayWeave(w, p, done); while (wv.MoveNext()) yield return wv.Current; yield break; }
             Node from = p.From, to = p.To;
             if (p.Kind == "bridge")
@@ -429,6 +430,7 @@ namespace DeskSpider
             if (sp.Interrupted || !goOk) { if (p.Kind == "bridge") w.Nodes.Remove(from); yield break; }
             if (to == null)
             {
+                if (g.Covered(p.ToP)) yield break;
                 to = w.AddNode(p.ToP); to.Pinned = true; to.Hwnd = p.Seg.Hwnd; to.Side = p.Seg.Side;
                 sp.LayFrom = from;
                 yield return GoNode(to, 80);                     // carrying the line round to the anchor

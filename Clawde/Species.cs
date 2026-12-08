@@ -89,7 +89,110 @@ namespace DeskSpider
     // ------------------------------------------------------------------ the jumping spider's day
     partial class Brain
     {
-        float peekCd, leapCd; bool jumperLogged;
+        float peekCd, leapCd, gapCd = 20; bool jumperLogged;
+
+        // another ledge across open air: the top of a window it can see but would have to walk a long way round to reach
+        bool FindGap(out V2 to, out Seg target)
+        {
+            to = new V2(0, 0); target = null;
+            var cur = g.NearestSeg(sp.Pos, 30);
+            if (cur == null || !cur.Hz || cur.N.Y >= 0 || g.Rain > 0.1f || g.Chill > 0.5f) return false;   // springs from the top of a ledge only
+            var cand = new List<KeyValuePair<V2, Seg>>();
+            foreach (var s in g.World.Segs)
+            {
+                if (s == cur || !s.Hz || s.N.Y >= 0 || s.Len < 60) continue;
+                V2 p = s.At(M.Clamp(sp.Pos.X + M.R(-120, 120), s.A + 20, s.B - 20));
+                float dx = Math.Abs(p.X - sp.Pos.X), dy = p.Y - sp.Pos.Y;
+                if (dx > 330 || dy < -200 || dy > 320 || (dx < 60 && Math.Abs(dy) < 45)) continue;   // across, or up/down to a ledge
+                if (s.Hwnd == cur.Hwnd && Math.Abs(s.C - cur.C) < 2) continue;                   // same edge, just walk
+                if (dy > 0 && p.X > cur.A - 15 && p.X < cur.B + 15)
+                {
+                    // can't drop through the ledge it's standing on: aim past the end of it
+                    float ex = sp.Pos.X < (cur.A + cur.B) / 2f ? cur.A - 30 : cur.B + 30;
+                    if (ex < s.A + 10 || ex > s.B - 10) continue;
+                    p = s.At(ex); if (Math.Abs(p.X - sp.Pos.X) > 330) continue;
+                }
+                if (p.X > cur.A + 10 && p.X < cur.B - 10 && Math.Abs(dy) < 40) continue;          // right there along this edge
+                cand.Add(new KeyValuePair<V2, Seg>(p, s));
+            }
+            if (cand.Count == 0) return false;
+            var c = cand[M.Rng.Next(cand.Count)]; to = c.Key; target = c.Value;
+            return true;
+        }
+
+        // flies the same arc the body will (gravity, drag) and says whether the first surface it meets is the ledge it wants
+        V2 gapTo; bool gapPending; float gapT;
+        // checked when it touches down (the brain may have been restarted by the fall itself)
+        void GapLanded()
+        {
+            if (!gapPending || sp.Mode != SMode.Walk) return;
+            gapPending = false; sp.HasFocus = false;
+            bool made = V2.Dist(sp.Pos, gapTo) < 70;
+            M.Log(made ? "LEAPT the gap and landed" : "leapt the gap but came down somewhere else" + (g.Debug ? " (" + (int)sp.Pos.X + "," + (int)sp.Pos.Y + ")" : ""));
+            g.Think(made ? "nailed it" : "...meant to do that", 1.5f);
+            if (made) { g.Journal.Count("gap leaps"); g.Journal.Milestone("first_gap_leap", "Leapt across a gap between windows"); }
+        }
+        bool ArcLands(V2 p, V2 v, Seg target, V2 to)
+        {
+            const float h = 8, dt = 1 / 240f;
+            for (float t = 0; t < 1.6f; t += dt)
+            {
+                v.Y += 1500 * dt; v *= (1 - 0.8f * dt);
+                V2 q = p + v * dt;
+                foreach (var s in g.World.Segs)
+                {
+                    float o0 = s.Off(p), o1 = s.Off(q);
+                    if (o0 < h || o1 >= h) continue;
+                    float k = (o0 - h) / (o0 - o1); V2 x = V2.Lerp(p, q, k); float a = s.Along(x);
+                    if (a < s.A || a > s.B) continue;
+                    return s.Hwnd == target.Hwnd && s.Side == target.Side && Math.Abs(s.C - target.C) < 3 && Math.Abs(a - s.Along(to)) < 70;
+                }
+                p = q;
+                if (V2.Dist(g.World.ClampToMon(p), p) > 1) return false;
+            }
+            return false;
+        }
+
+        // the jumping spider's way across: line up, bob while it judges the distance, and spring only if the arc works
+        IEnumerator GapLeap(V2 to, Seg target)
+        {
+            gapCd = g.Time + M.R(25, 70);
+            State = "gap-leap";
+            var cur = g.NearestSeg(sp.Pos, 30);
+            if (cur != null && cur.Hz && to.Y > sp.Pos.Y + 10 && (to.X < cur.A || to.X > cur.B))
+            {
+                // a drop to a lower ledge: walk out to the end of this one first
+                float end = to.X < cur.A ? cur.A + 6 : cur.B - 6;
+                if (Math.Abs(end - sp.Pos.X) > 8) { yield return GoSurf(cur, end, 90); if (sp.Interrupted || sp.Mode != SMode.Walk) yield break; }
+            }
+            Halt(); sp.HasFocus = true; sp.Focus = to;
+            M.Log("eyeing a ledge " + (int)V2.Dist(to, sp.Pos) + "px away across the gap");
+            sp.Wiggle = true;
+            yield return Wait(M.R(0.8f, 1.6f));                         // the head-bob that judges distance
+            sp.Wiggle = false;
+            if (sp.Interrupted || sp.Mode != SMode.Walk) { sp.HasFocus = false; yield break; }
+            // judge it: the lowest arc that clears every edge on the way and comes down on that ledge
+            V2 from = sp.Pos, dv = to - sp.Pos, v = new V2(0, 0); bool ok = false;
+            for (float T = 0.26f; T < 1.1f && !ok; T += 0.03f)
+            {
+                float comp = 0.8f * T / (1 - (float)Math.Exp(-0.8f * T));
+                v = new V2(dv.X / T * comp, dv.Y / T * comp - 0.5f * 1500 * T);
+                if (v.Len > 1700 || v.Y > -120) continue;
+                ok = ArcLands(from, v, target, to);
+            }
+            if (!ok) { sp.HasFocus = false; M.Log("sized up the gap and thought better of it"); g.Think("nah, too far", 1.5f); yield return Wait(M.R(1, 2)); yield break; }
+            g.Think(M.Chance(0.5f) ? "I can make that" : "here goes", 1.5f);
+            State = "crouch"; yield return Wait(M.R(0.15f, 0.35f));
+            if (sp.Interrupted || sp.Mode != SMode.Walk) { sp.HasFocus = false; yield break; }
+            State = "leap";
+            sp.Route = null; sp.RouteDone = true;
+            M.Log("LEAP across the gap" + (g.Debug ? " from " + (int)from.X + "," + (int)from.Y + " to " + (int)to.X + "," + (int)to.Y : ""));
+            gapTo = to; gapPending = true; gapT = g.Time;
+            sp.Release(v);
+            while (sp.Mode != SMode.Walk && g.Time - gapT < 4) yield return null;
+            GapLanded();
+            yield return Wait(M.R(0.6f, 1.5f));
+        }
 
         public PFly JumpTarget(float range)
         {
@@ -114,6 +217,7 @@ namespace DeskSpider
                 if (g.Gravid >= 1 && g.Energy > 40) { yield return LayEggs(); continue; }
                 if (ForceBuild) { ForceBuild = false; g.Think("I don't do webs"); }
                 if (sp.Mode != SMode.Walk) continue;
+                if (gapPending) GapLanded();
                 if (g.JumperSuitor) { yield return WatchMale(); continue; }
                 var pf = JumpTarget(480);
                 if (pf != null)
@@ -123,6 +227,9 @@ namespace DeskSpider
                 }
                 // a moving pointer is the most interesting thing on the screen
                 if (g.Time > peekCd && V2.Dist(g.CursorPos, sp.Pos) < 260 && !g.MouseBusy) { yield return Peek(); continue; }
+                V2 gap; Seg gapSeg;
+                bool forceGap = g.Debug && File.Exists(Path.Combine(Plat.DataDir, "gap.flag"));
+                if ((forceGap || (g.Time > gapCd && M.Chance(0.35f))) && FindGap(out gap, out gapSeg)) { yield return GapLeap(gap, gapSeg); continue; }
                 float r = M.R(0, 1);
                 if (r < 0.45f) { yield return Wander(); continue; }
                 if (r < 0.7f && g.Light > 0.5f)

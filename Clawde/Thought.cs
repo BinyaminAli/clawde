@@ -25,7 +25,7 @@ namespace DeskSpider
             { "track", "eyes on it..." }, { "watch-male", "who's this?" }, { "defend-sac", "get away!" }, { "huddle", "brr, cold" }, { "brace", "holding on tight" }, { "wait-wind", "too windy to spin" }, { "clear-skin", "tidying up" }, { "bask", "basking" }, { "patrol", "patrolling" }, { "groom", "cleaning up" },
             { "decorate", "decorating!" }, { "drink", "sip sip" }, { "shake", "shaking it dry" }, { "hunt", "food!" }, { "wander", "exploring" },
             { "day-retreat", "too bright. nap" }, { "survey", "nice spot?" }, { "build-frame", "building a web" },
-            { "build-radials", "laying spokes" }, { "build-spiral", "sticky spiral" }, { "repair", "fixing that" }, { "tighten", "pulling it taut" }, { "whirl", "can't see me!" }, { "bolt", "nope!" }, { "drag", "dragging it home" }, { "feed-spider", "spider for dinner" }, { "hide", "..." }, { "prowl", "night prowl" },
+            { "build-radials", "laying spokes" }, { "build-spiral", "sticky spiral" }, { "repair", "fixing that" }, { "tighten", "pulling it taut" }, { "whirl", "can't see me!" }, { "bolt", "nope!" }, { "drag", "dragging it home" }, { "feed-spider", "spider for dinner" }, { "hide", "..." }, { "prowl", "night prowl" }, { "gap-leap", "sizing up the jump" },
             { "investigate", "what's that?" }, { "stalk", "a fly... shh" }, { "creep", "shhh..." }, { "pounce", "got you!" },
             { "feed", "nom nom" }, { "premoult", "feeling tight" }, { "moult", "shedding my skin" }, { "harden", "new skin!" },
             { "egg-site", "need a safe spot" }, { "spin-sac", "laying eggs" }, { "guard", "guarding my eggs" },

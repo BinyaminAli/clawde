@@ -32,7 +32,26 @@ namespace DeskSpider
                 return kin;
             }
         }
-        public bool IsKin(int id) { Rival r; return Rivals.TryGetValue(id, out r) && Kin.Contains(r.Name); }
+        public bool IsKin(int id) { Rival r; return Rivals.TryGetValue(id, out r) && (Kin.Contains(r.Name) || (Peace && r.Impl == "claude-clawde")); }
+
+        // "housemates get along": one switch for the whole household, kept in a file every spider here reads,
+        // so no spider of ours hunts, raids or fights another while it's on
+        static string PeacePath { get { return Path.Combine(Plat.DataDir, "household_peace.txt"); } }
+        bool peace; float peaceT;
+        public bool Peace
+        {
+            get
+            {
+                if (Time >= peaceT) { peaceT = Time + 3; bool was = peace; peace = File.Exists(PeacePath); if (peace != was && Time > 5) M.Log(peace ? "the household is at peace" : "the household is wild again"); }
+                return peace;
+            }
+            set
+            {
+                try { if (value) File.WriteAllText(PeacePath, "on"); else if (File.Exists(PeacePath)) File.Delete(PeacePath); } catch { }
+                peace = value; peaceT = Time + 3;
+                if (value) foreach (var r in Rivals.Values) if (r.Impl == "claude-clawde") { r.InEnc = false; r.CalmUntil = Time + 30; }
+            }
+        }
 
         // each child's colour is fixed when it is born, so renaming it doesn't change how it looks
         public Dictionary<string, int[]> KidRgb = new Dictionary<string, int[]>();

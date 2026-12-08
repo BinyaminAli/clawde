@@ -53,6 +53,16 @@ namespace DeskSpider
             }
         }
 
+        // quitting the main spider takes the hub down with it (its children close themselves when it goes)
+        public void StopHub()
+        {
+            if (HubPath == null) return;
+            foreach (var p in Process.GetProcessesByName("ArenaHub"))
+            {
+                try { if (string.Equals(Path.GetFullPath(p.MainModule.FileName), HubPath, StringComparison.OrdinalIgnoreCase)) p.Kill(); } catch { }
+            }
+        }
+
         void LaunchHub()
         {
             try

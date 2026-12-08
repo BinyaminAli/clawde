@@ -2031,12 +2031,14 @@ namespace DeskSpider
             }
             var speed = MacPlat.AddSubmenu(menu, "Simulation speed");
             foreach (int sv in new int[] { 1, 2, 4 }) { int v = sv; MacPlat.AddItem(speed, v + "x", delegate { SimSpeed = v; }); }
-            IntPtr halo = IntPtr.Zero, pause = IntPtr.Zero;
+            IntPtr halo = IntPtr.Zero, pause = IntPtr.Zero, peaceM = IntPtr.Zero;
+            peaceM = MacPlat.AddItem(menu, "Housemates get along", delegate { Peace = !Peace; MacPlat.SetChecked(peaceM, Peace); });
+            MacPlat.SetChecked(peaceM, Peace);
             halo = MacPlat.AddItem(menu, "Contrast outline", delegate { HaloOn = !HaloOn; MacPlat.SetChecked(halo, HaloOn); });
             MacPlat.SetChecked(halo, HaloOn);
             pause = MacPlat.AddItem(menu, "Pause", delegate { Paused = !Paused; MacPlat.SetChecked(pause, Paused); });
             MacPlat.AddSeparator(menu);
-            MacPlat.AddItem(menu, "Quit", delegate { Net.Stop(); MacPlat.Quit(); });
+            MacPlat.AddItem(menu, "Quit", delegate { SaveSelf(); Net.Stop(); if (!IsChild) Net.StopHub(); MacPlat.Quit(); });
             MacPlat.InstallStatusMenu("\uD83D\uDD77", menu);
         }
 
@@ -2079,6 +2081,10 @@ namespace DeskSpider
             menu.Items.Add("Clear all webs", null, delegate { ClearWebs(); });
             menu.Items.Add("Journal...", null, delegate { Journal.Show(); });
             menu.Items.Add("Family...", null, delegate { ShowFamily(); });
+            var peaceItem = new ToolStripMenuItem("Housemates get along") { Checked = Peace };
+            peaceItem.Click += delegate { Peace = !Peace; peaceItem.Checked = Peace; };
+            menu.Opening += delegate { peaceItem.Checked = Peace; };
+            menu.Items.Add(peaceItem);
             menu.Items.Add("Save a photo of the web", null, delegate { SaveWebPhoto(); });
             var adopt = new ToolStripMenuItem("Adopt a spider");
             foreach (var spc in SpeciesIds) { string sid = spc; adopt.DropDownItems.Add(char.ToUpper(SpeciesName(sid)[0]) + SpeciesName(sid).Substring(1), null, delegate { AdoptSpider(sid); }); }
@@ -2121,7 +2127,7 @@ namespace DeskSpider
             pause.Click += delegate { Paused = !Paused; pause.Checked = Paused; };
             menu.Items.Add(pause);
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Quit", null, delegate { tray.Visible = false; Net.Stop(); Application.Exit(); });
+            menu.Items.Add("Quit", null, delegate { tray.Visible = false; SaveSelf(); Net.Stop(); if (!IsChild) Net.StopHub(); Application.Exit(); });
 
             tray = new NotifyIcon();
             tray.Icon = MakeIcon(); tray.Text = Name; tray.ContextMenuStrip = menu; tray.Visible = true;

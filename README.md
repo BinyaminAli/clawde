@@ -59,7 +59,7 @@ Clawde updates itself. Each time it starts, the splash screen checks GitHub for 
   - **daddy long-legs**: a tiny pale body on very long, thin legs, with a big, loose tangle web. When threatened it whirls on its web until it's a blur;
   - **jumping spider**: no web. Big front eyes; it watches your pointer, stalks resting flies and leaps onto flying ones. To court, a male stops in front of the female and dances, side-stepping with his front legs waving. She either lets him in or pounces.
 
-  **Adopt a spider** (right-click) brings one of another species to live alongside the family.
+  **Adopt a spider** (right-click) brings a spider of any species to share the desktop. Adopted spiders are housemates, not family: they aren't related to anyone, so they compete like strangers, and a spider-eater may hunt the others.
 - **Web variety:** no two orb webs are the same. Hub height, spoke count and mesh vary, tidy spiders spin finer meshes, young spiders spin small fine webs, and some webs have an open sector.
 - **Personality:** each spider is born bold or shy, restless or a homebody, tidy or scruffy, sociable or a loner. It changes how close you can get, how often it goes out, how soon it mends or rebuilds, and how often it visits family. Children inherit their mother's temperament, give or take.
 - **Family:** one spiderling from each egg sac stays and grows up nearby. When one stays you get a notification: click it to name the spiderling, or rename it later from **Family...**, which also lists each relative's stage, personality, meals and webs. Relatives visit each other's webs and say hello.

@@ -1,6 +1,8 @@
 ﻿// Family: from each egg sac one spiderling stays behind instead of ballooning away. It runs as a spider of its own
 // (a second Clawde process with its own name, save file and web), starting tiny at stage 1 and growing up by moulting.
-// Kin never fight, raid or steal from each other. Children have no tray icon, are started again with their mother,
+// Kin (mother and hatched children) never fight, raid or steal from each other. Adopted spiders are housemates, not
+// kin: they share the desktop and start and stop with her, but to them she's just another spider, and a spider-eater
+// among them may well hunt the others. Children have no tray icon, are started again with their mother,
 // and leave when she is closed.
 using System;
 using System.Collections.Generic;
@@ -25,7 +27,7 @@ namespace DeskSpider
             get
             {
                 if (kin == null) { kin = new HashSet<string>(); foreach (var k in ArgKin.Split('|')) if (k.Length > 0 && k != Name) kin.Add(k); }
-                foreach (var k in Kids) kin.Add(k);
+                foreach (var k in Kids) if (!Adopted.Contains(k)) kin.Add(k);
                 foreach (var k in laterKin) if (k != Name) kin.Add(k);
                 return kin;
             }
@@ -85,7 +87,8 @@ namespace DeskSpider
                         if (mum != null)
                         {
                             var md = J.Parse(File.ReadAllText(Path.Combine(BaseDir, "clawde_self_" + mum + ".json")));
-                            foreach (var o in J.A(J.Get(md, "kids")) ?? new object[0]) { var k = o as string; if (k != null && k != Name && laterKin.Add(k)) { kin = null; M.Log("family: " + k + " is family too"); } }
+                            var adopted = new HashSet<string>(); foreach (var o in J.A(J.Get(md, "adopted")) ?? new object[0]) { var a = o as string; if (a != null) adopted.Add(a); }
+                            foreach (var o in J.A(J.Get(md, "kids")) ?? new object[0]) { var k = o as string; if (k != null && k != Name && !adopted.Contains(k) && laterKin.Add(k)) { kin = null; M.Log("family: " + k + " is family too"); } }
                         }
                     }
                     catch { }
@@ -135,7 +138,9 @@ namespace DeskSpider
             {
                 string exe = Process.GetCurrentProcess().MainModule.FileName;
                 var kc = KidColor(name); int r = kc[0], gg = kc[1], b = kc[2];
-                var kinList = new List<string>(Kids); kinList.Add(Name);
+                // a hatched child knows its mother and siblings; an adopted spider is related to nobody here
+                var kinList = new List<string>();
+                if (!Adopted.Contains(name)) { foreach (var k in Kids) if (!Adopted.Contains(k)) kinList.Add(k); kinList.Add(Name); }
                 string args = "--name \"" + name + "\" --color " + r + "," + gg + "," + b + " --child --nosplash --parent " + Process.GetCurrentProcess().Id
                             + " --kin \"" + string.Join("|", kinList.ToArray()) + "\"";
                 if (Plat.Profile != null) args += " --profile \"" + Plat.Profile + "\"";

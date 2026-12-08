@@ -33,7 +33,7 @@ namespace DeskSpider
         public float StepTime { get { return IsHouse ? 0.06f : IsCellar ? 0.1f : 0.075f; } }
         public float Araneophagy { get { return IsHouse ? 1f : IsCellar ? 0.85f : IsJumper ? 0.5f : 0; } }
 
-        // household spiders of another kind that the user brought in (they live alongside the family, never fight)
+        // household spiders of another kind that the user brought in: housemates, not family (see Family.cs)
         public HashSet<string> Adopted = new HashSet<string>();
         public Dictionary<string, string> KidSpecies = new Dictionary<string, string>();
         public const int MaxAdopted = 3;

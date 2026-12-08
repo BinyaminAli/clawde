@@ -29,7 +29,12 @@ namespace DeskSpider
             {
                 glanceT -= dt;
                 // follow a moving target
-                if (glanceWhat == "pointer") glanceAt = CursorPos;
+                if (glanceWhat == "pointer")
+                {
+                    glanceAt = CursorPos;
+                    // a jumper doesn't lose interest in something that keeps moving about near her
+                    if (IsJumper && CursorVel.Len > 40 && V2.Dist(CursorPos, Sp.Pos) < 800) glanceT = Math.Max(glanceT, 1.2f);
+                }
                 else if (glanceWhat == "male" && Male != null) glanceAt = Male.Pos;
                 else if (glanceWhat == "ant") { Ant best = NearAnt(glanceAt, 30); if (best != null) glanceAt = new V2(best.X, best.Y - 2); }
                 bool ok = idleStates.Contains(Br.State) && Sp.Mode == SMode.Walk && Sp.RouteDone && !Sp.HasFocus;
@@ -37,7 +42,7 @@ namespace DeskSpider
                 Sp.HasLook = true; Sp.Look = glanceAt;
                 if (IsJumper) Sp.Tilt = M.Clamp(V2.Dot((glanceAt - Sp.Pos).Norm(), Sp.U) * 0.3f, -0.3f, 0.3f);   // eyes up (or down) to it
                 // a jumper (and a house spider on the floor) turns its whole front toward it
-                if ((IsJumper || IsHouse) && Br.MyWeb == null)
+                if (IsHouse && Br.MyWeb == null)
                 {
                     float side = V2.Dot(glanceAt - Sp.Pos, Sp.U.Right());
                     if (Math.Abs(side) > 25 && Math.Sign(side) != Sp.Facing) Sp.Facing = Math.Sign(side);

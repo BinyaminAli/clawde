@@ -221,6 +221,8 @@ namespace DeskSpider
             }
         }
 
+        public bool HillAt(out V2 at) { at = new V2(nestX, nestY); return hillHere; }
+
         Ant NewAnt(float dir)
         {
             return new Ant { Dir = dir, Hwnd = nestH, Side = nestSide, Y = nestY, X = nestX, Phase = M.R(0, 6), Stride = M.R(0.85f, 1.15f), A = nestX - 1, B = nestX + 1, HomeT = M.R(60, 140) };
@@ -238,6 +240,19 @@ namespace DeskSpider
                 if (biteCd <= 0)
                 {
                     biteCd = M.R(2.5f, 4f);
+                    a.Soldier = false; a.Home = true;                    // one bite, then back to the hill
+                    // a jumper is quick and strong enough for one ant at a time: she snatches the biter
+                    if (IsJumper && !IsChild)
+                    {
+                        int near = 0; foreach (var o in Ants) if (o.Soldier && !o.Gone && V2.Dist(new V2(o.X, o.Y), Sp.Pos) < 40 * Sp.S) near++;
+                        if (near < 3 && M.Chance(0.65f))
+                        {
+                            a.Gone = true; Sp.Flinch = 0.15f; Sp.HasFocus = false;
+                            Think(M.Chance(0.5f) ? "nope" : "not today", 1.6f);
+                            Journal.Count("ants_fought"); M.Log("a soldier ant bit, and the jumper snatched it");
+                            return true;
+                        }
+                    }
                     foreach (var L in Sp.Legs) if (M.Chance(0.4f)) L.Twitch = 0.3f;
                     Sp.Flinch = 0.3f;
                     Think(M.Chance(0.5f) ? "ow! ants!" : "ow ow ow", 2);
@@ -247,6 +262,8 @@ namespace DeskSpider
                 }
                 return true;
             }
+            // they see her off, they don't chase her across the screen
+            if (V2.Dist(Sp.Pos, new V2(nestX, nestY)) > 220) { a.Soldier = false; a.Home = true; return false; }
             if (Math.Abs(dx) > 3) a.Dir = Math.Sign(dx);
             float sp = 78 * a.Stride;
             float nx = a.X + a.Dir * sp * dt;
@@ -432,15 +449,49 @@ namespace DeskSpider
         {
             if (Prio >= 4 || State == "flee") return;
             Cleanup(); stack.Clear(); waiting = false;
-            stack.Push(Wrap(Flee(hill), 4, "flee"));
+            stack.Push(Wrap(AntRetreat(hill), 4, "flee"));
             antCd = g.Time + 60;                                   // and leave the ants alone for a while
+        }
+
+        // bitten: get well clear of the hill (not just a step or two), then stop and clean the bite off;
+        // only once she's safe does she go back to whatever else she was going to do
+        IEnumerator AntRetreat(V2 hill)
+        {
+            for (int k = 0; k < 4 && V2.Dist(sp.Pos, hill) < 330; k++)
+            {
+                State = "flee";
+                var s = g.NearestSeg(sp.Pos, 14);
+                if (s == null || s.Len < 40) break;
+                float a = s.Along(sp.Pos), dir = a >= s.Along(hill) ? 1 : -1;
+                float target = a + dir * M.R(160, 260);
+                if (target < s.A + 10 || target > s.B - 10) target = a - dir * M.R(160, 260);
+                target = M.Clamp(target, s.A + 10, s.B - 10);
+                yield return GoSurf(s, target, 260);
+                if (sp.Interrupted) yield break;
+                yield return Still(M.R(0.3f, 0.8f));                 // a glance back
+            }
+            State = "groom";
+            g.Think(M.Chance(0.5f) ? "ouch" : "stupid ants", 1.6f);
+            sp.Wiggle = true; sp.HasFocus = true; sp.Focus = sp.Pos + sp.F * (6 * sp.S);
+            yield return Wait(M.R(1.5f, 3f));
+            sp.Wiggle = false; sp.HasFocus = false;
+        }
+
+        // still near a hill that has just bitten her: move off before settling to anything
+        public bool NearAngryHill(out V2 hill)
+        {
+            return g.HillAt(out hill) && g.Time < antCd && V2.Dist(sp.Pos, hill) < 330;
         }
 
         // ants within reach of a spider that hunts on foot
         Ant AntTarget(float r)
         {
             if (g.Time < antCd || !(g.IsJumper || g.IsCobweb) || g.Energy > 92 || sp.Mode != SMode.Walk) return null;
-            return g.NearAnt(sp.Pos, r);
+            var a = g.NearAnt(sp.Pos, r);
+            // a jumper is clever about it: she picks off stragglers, never one right by the hill
+            V2 h;
+            if (a != null && g.IsJumper && g.HillAt(out h) && (V2.Dist(new V2(a.X, a.Y), h) < 170 || V2.Dist(sp.Pos, h) < 140)) return null;
+            return a;
         }
 
         IEnumerator HuntAnt(Ant a)

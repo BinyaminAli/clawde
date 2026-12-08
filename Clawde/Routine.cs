@@ -36,7 +36,7 @@ namespace DeskSpider
             };
             switch (Pick(sc))
             {
-                case 0: if (g.Light > 0.5f) yield return DayRest(); else yield return Rest(); break;
+                case 0: if (g.Light > 0.5f && !g.IsHouse) yield return DayRest(); else yield return Rest(); break;   // (a house spider's retreat is its funnel)
                 case 1: yield return VisitSac(sac); break;
                 case 2: yield return VisitKin(kw); break;
                 case 3: State = "prowl"; g.Explore(15); yield return Wander(); break;

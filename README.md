@@ -36,7 +36,8 @@ Clawde updates itself. Each time it starts, the splash screen checks GitHub for 
 ## Using it
 
 - **Right-click the spider** for the menu: release a fly, change the weather, skip the clock ahead, web style, the **journal**, the **family**, a **photo of the web**, spider size, simulation speed, start over, quit.
-- **Hover over the spider** for its card: what it's doing, food, growth, eggs, how fresh its web is, and how much it trusts you.
+- **Hover over the spider** for its card: what it's doing (with a progress bar), food, growth, eggs, how fresh its web is, and how much it trusts you. Away from the cursor the spider only shows its thoughts, so you can watch it build without a bar over its body.
+- **Status card:** a small pixel card at the top right of the main screen, drawn on the desktop like the spider: what it's doing and how far along, mood, health, stamina, food, growth, web and trust. Any window covers it, so it only shows on a clear desktop. Turn it off from the tray menu (Status panel).
 - **Drag the spider** to pick it up. **Drag through silk** to break strands.
 - **Move the mouse fast at it** and it reacts like it would to a predator: it shakes its web, drops on a safety line, freezes or runs. It gets used to it if you keep doing it.
 
@@ -57,7 +58,7 @@ Clawde updates itself. Each time it starts, the splash screen checks GitHub for 
   - **orb weaver** (Clawde): wheel-shaped orb webs;
   - **house spider**: big and brown, with long hairy legs splayed wide and a low-slung body. It moves in fast dashes and dead stops. It spins a dense sheet web with a funnel retreat at one side, bolts back into the funnel when startled, and prowls at night;
   - **daddy long-legs**: a tiny pale body on very long, thin legs, with a big, loose tangle web. When threatened it whirls on its web until it's a blur;
-  - **jumping spider**: no web. Big front eyes; it watches your pointer, stalks resting flies and leaps onto flying ones. It also leaps between window tops: it bobs its head to judge the gap, and only jumps if the arc will land. To court, a male stops in front of the female and dances, side-stepping with his front legs waving. She either lets him in or pounces.
+  - **jumping spider**: no web. Big front eyes; it watches your pointer, turning its whole body round to keep it in front of it and rearing up when it passes overhead (spiders have no neck). It moves in quick darts and freezes, stalks resting flies and leaps onto flying ones. It also leaps between window tops: it bobs its head to judge the gap, and only jumps if the arc will land. To court, a male stops in front of the female and dances, side-stepping with his front legs waving. She either lets him in or pounces.
 
   **Adopt a spider** (right-click) brings a spider of any species to share the desktop. Adopted spiders are housemates, not family: they aren't related to anyone, so they compete like strangers, and a spider-eater may hunt the others. Tick **Housemates get along** to stop all fighting and hunting between your spiders. **Quit** on the main spider also closes the arena hub.
 - **Web variety:** no two orb webs are the same. Hub height, spoke count and mesh vary, tidy spiders spin finer meshes, young spiders spin small fine webs, and some webs have an open sector.

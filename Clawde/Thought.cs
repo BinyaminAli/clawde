@@ -76,7 +76,7 @@ namespace DeskSpider
             {'Z',new[]{7,1,2,4,7}}, {'0',new[]{7,5,5,5,7}}, {'1',new[]{2,6,2,2,7}}, {'2',new[]{6,1,2,4,7}}, {'3',new[]{6,1,2,1,6}},
             {'4',new[]{5,5,7,1,1}}, {'5',new[]{7,4,6,1,6}}, {'6',new[]{3,4,7,5,7}}, {'7',new[]{7,1,2,2,2}}, {'8',new[]{7,5,7,5,7}},
             {'9',new[]{7,5,7,1,6}}, {'.',new[]{0,0,0,0,2}}, {',',new[]{0,0,0,2,4}}, {'!',new[]{2,2,2,0,2}}, {'?',new[]{6,1,2,0,2}},
-            {'\'',new[]{2,2,0,0,0}}, {'-',new[]{0,0,7,0,0}}, {'%',new[]{5,1,2,4,5}}, {':',new[]{0,2,0,2,0}}, {' ',new[]{0,0,0,0,0}},
+            {'\'',new[]{2,2,0,0,0}}, {'-',new[]{0,0,7,0,0}}, {'%',new[]{5,1,2,4,5}}, {':',new[]{0,2,0,2,0}}, {' ',new[]{0,0,0,0,0}}, {'/',new[]{1,1,2,4,4}},
         };
 
         void Block(int x, int y, int w, int h, uint c) { for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) Cv.Put(x + i, y + j, c); }
@@ -123,13 +123,10 @@ namespace DeskSpider
             else
             {
                 if (!ShowThoughts) return;
-                if (actP >= 0) { a = 1; rows.Add(new Row { Text = actLabel, Bar = actP, Col = cBarAct, Under = true }); }
-                else
-                {
-                    if (thought == null) return;
-                    a = Math.Min(1, thoughtT / 0.15f) * Math.Min(1, (thoughtDur - thoughtT) / 0.4f);
-                    rows.Add(new Row { Text = thought, Bar = -1 });
-                }
+                // (what it's busy with, and how far along, is on the hover card and the status panel, not always on screen)
+                if (thought == null) return;
+                a = Math.Min(1, thoughtT / 0.15f) * Math.Min(1, (thoughtDur - thoughtT) / 0.4f);
+                rows.Add(new Row { Text = thought, Bar = -1 });
             }
             if (a <= 0.02f) return;
             DrawCard(rows, a);

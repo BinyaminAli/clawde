@@ -225,6 +225,7 @@ namespace DeskSpider
                     if (pf.State == "landed" && g.Time > stalkCd) { yield return StalkFly(pf); continue; }
                     yield return Pursue(pf.Id); continue;
                 }
+                V2 angry; if (NearAngryHill(out angry)) { yield return AntRetreat(angry); continue; }
                 // a moving pointer is the most interesting thing on the screen
                 if (g.Time > peekCd && V2.Dist(g.CursorPos, sp.Pos) < 420 && !g.MouseBusy) { yield return Peek(); continue; }
                 var ant = AntTarget(400); if (ant != null) { yield return HuntAnt(ant); continue; }
@@ -269,11 +270,10 @@ namespace DeskSpider
             {
                 if (sp.Interrupted || JumpTarget(250) != null || g.MouseBusy) break;
                 V2 c = g.CursorPos; float d = V2.Dist(c, sp.Pos), v = g.CursorVel.Len;
-                if (d > 520) break;
+                if (d > 800) break;
                 sp.HasFocus = d < 60 * sp.S; sp.Focus = c;                         // close: forelegs reach for it
                 sp.HasLook = true; sp.Look = c;
-                float side = V2.Dot(c - sp.Pos, sp.U.Right());
-                if (Math.Abs(side) > 14 && Math.Sign(side) != sp.Facing && sp.RouteDone) sp.Facing = Math.Sign(side);
+                // (turning round to keep it in front of her is now the body's own doing, in Spider.Update)
                 // when it stops, the head cocks one way, then the other: trying to work it out
                 if (v < 30) stillT += g.Dt; else stillT = 0;
                 tiltT -= g.Dt;
@@ -424,7 +424,10 @@ namespace DeskSpider
             float a = V2.Dist(V[1], C), b = V2.Dist(V[2], C);
             Func<float, Node> OnFloor = d => { var n = w.AddNode(C + ex * d); n.Pinned = true; n.Hwnd = eh[0]; n.Side = es[0]; return n; };
             Func<float, Node> OnWall = d => { var n = w.AddNode(C + ey * d); n.Pinned = true; n.Hwnd = eh[2]; n.Side = es[2]; return n; };
-            Func<Node, Node, int, float, Spring> S = (p, q, kind, taut) => { var sp = w.AddSpring(p, q, kind); w.SheetS.Add(sp); w.Spiral.Add(sp); w.SheetTension[sp] = taut; return sp; };
+            // in a floor corner gravity presses the sheet back into the corner instead of hanging it out of it,
+            // so she pulls every thread tighter there: the sheet holds its shape rather than slumping
+            V2 up0 = (ex + ey).Norm(); float tight = up0.Y < -0.3f ? 0.94f : up0.Y < 0.3f ? 0.97f : 1f;
+            Func<Node, Node, int, float, Spring> S = (p, q, kind, taut) => { var sp = w.AddSpring(p, q, kind); w.SheetS.Add(sp); w.Spiral.Add(sp); w.SheetTension[sp] = taut * tight; return sp; };
             Func<V2, float> Fx = v => V2.Dot(v - C, ex); Func<V2, float> Fy = v => V2.Dot(v - C, ey);
 
             // 1. the tube, along the bisector of the corner
@@ -444,9 +447,12 @@ namespace DeskSpider
                 var tf = OnFloor(Math.Max(3, Fx(F[k].P) - 3)); S(tf, F[k], 1, 0.97f); ties[F[k]] = tf;
                 var tw = OnWall(Math.Max(3, Fy(Wl[k].P) - 3)); S(tw, Wl[k], 1, 0.97f); ties[Wl[k]] = tw;
             }
-            int mid = K / 2;
+            // her station is at the mouth of the tube, facing out over the sheet (the tube behind is the retreat),
+            // slung from both surfaces directly so her weight doesn't drag the tube down into the corner
+            int mid = K - 1;
             w.Hub = w.AddNode(C + u * (14 + Lf * (mid + 0.5f) / K));
             S(w.Hub, F[mid], 1, 1f); S(w.Hub, Wl[mid], 1, 1f); S(w.Hub, F[mid + 1], 1, 1f); S(w.Hub, Wl[mid + 1], 1, 1f);
+            S(OnFloor(Math.Max(3, Fx(w.Hub.P) - 2)), w.Hub, 1, 0.98f); S(OnWall(Math.Max(3, Fy(w.Hub.P) - 2)), w.Hub, 1, 0.98f);
             var mo = w.AddNode(C + u * (14 + Lf + 7)); w.SheetMouth = mo;
             S(F[K], mo, 1, 1f); S(Wl[K], mo, 1, 1f);
             // the order she lays the tube: from the corner outward, a ring at a time, her retreat once it's enclosed

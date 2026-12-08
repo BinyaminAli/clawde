@@ -397,6 +397,8 @@ namespace DeskSpider
         public bool Rope; public V2 RopeP; public IntPtr RopeH; public int RopeSide; public Node RopeNode; public float RopeLen; public int RopeMode;
         public bool RouteDrop; float settle, unsupported, anchorCheck, payoutExtra, time;
         public bool Interrupted; public Node LayFrom; public bool HasUp; public V2 UpOverride; public bool HasFocus; public V2 Focus; public bool HasLook; public V2 Look; public float Tilt, Shimmy; float tiltS, shimS;
+        // no neck: to look at something a spider turns and pitches its whole body, legs staying planted
+        float pitchS, liftS;
         public V2 GrabTarget; public bool Wiggle; public float PauseT, WhirlT; public bool ClimbBack, Balloon;
 
         public float H0 { get { return (G != null && G.IsHouse ? 6 : 10) * S; } }     // a house spider is slung low between high knees
@@ -528,13 +530,17 @@ namespace DeskSpider
                 if (a.Drop) { BeginDrop(a); return; }
                 float len = LegLen(a, b);
                 // house spiders move in bursts: a fast dash, a dead stop, another dash
-                if (G != null && G.IsHouse && !Air && Mode == SMode.Walk)
+                // and jumpers in quick darts: zip a body length or three, freeze, look, zip again
+                bool darter = G != null && (G.IsHouse || G.IsJumper) && !Air && Mode == SMode.Walk;
+                if (darter)
                 {
                     dashT -= dt;
-                    if (dashT <= 0) { if (dashOn > 0) { dashOn = 0; dashT = M.R(0.25f, 0.9f); } else { dashOn = 1; dashT = M.R(0.5f, 1.3f); } }
+                    if (G.IsJumper) { if (dashT <= 0) { if (dashOn > 0) { dashOn = 0; dashT = M.R(0.12f, 0.55f); } else { dashOn = 1; dashT = M.R(0.12f, 0.35f); } } }
+                    else if (dashT <= 0) { if (dashOn > 0) { dashOn = 0; dashT = M.R(0.25f, 0.9f); } else { dashOn = 1; dashT = M.R(0.5f, 1.3f); } }
                 }
                 else dashOn = 1;
-                if (PauseT > 0) PauseT -= dt; else RS += Speed * dt * (G != null && G.IsHouse && !Air ? dashOn * 1.9f : 1);   // PauseT: stopped dead mid-stride
+                float burst = darter ? dashOn * (G.IsJumper ? 3.2f : 1.9f) : 1;
+                if (PauseT > 0) PauseT -= dt; else RS += Speed * dt * burst;   // PauseT: stopped dead mid-stride
                 while (RS >= len)
                 {
                     RS -= len; RI++;
@@ -781,11 +787,40 @@ namespace DeskSpider
             for (int i = 0; i < 8; i++) if (Legs[i].Stepping) { stepping++; if (Group(i) == 0) g0 = true; else g1 = true; sw += (float)Math.Sin(Math.PI * Math.Min(1, Legs[i].T)); }
             bob = M.Lerp(bob, Math.Min(1, sw / 3f), Math.Min(1, dt * 12));
             if (HitFlash > 0) HitFlash -= dt;
+            // the body pitches toward what it's watching: the front comes up (or dips) and swings toward it, part way,
+            // the way a spider without a neck tracks something; a jumper does it quickly and further, and rears up
+            {
+                float want = 0, up = 0;
+                bool jump = G != null && G.IsJumper;
+                if (Mode == SMode.Walk && !Limp && (HasLook || HasFocus) && (RouteDone || jump))
+                {
+                    V2 t = HasLook ? Look : Focus, d = t - Pos;
+                    // a jumper keeps it in front of her big eyes: once it's well behind her, she turns right round
+                    // (with a little hysteresis, so something passing overhead doesn't make her dither)
+                    if (jump && RouteDone && !Air)
+                    {
+                        float sd = V2.Dot(d, U.Right());
+                        if (Math.Abs(sd) > 10 * S && Math.Sign(sd) != Facing) Facing = Math.Sign(sd);
+                    }
+                    V2 fw = U.Right() * Facing;
+                    if (d.Len > 6 * S)
+                    {
+                        d = d.Norm(); float dot = V2.Dot(fw, d);
+                        // straight overhead (or just behind and above) she rears right up rather than giving up on it
+                        if (dot > -0.2f || V2.Dot(d, U) > 0.3f) { want = (float)Math.Atan2(fw.X * d.Y - fw.Y * d.X, Math.Max(dot, 0.02f)) * 0.65f; up = Math.Max(0, V2.Dot(d, U)); }
+                    }
+                    float lim = jump ? 0.55f : 0.28f; want = M.Clamp(want, -lim, lim);
+                }
+                float rate = jump ? 16 : 6;
+                pitchS = M.Lerp(pitchS, want, Math.Min(1, dt * rate));
+                liftS = M.Lerp(liftS, up * (jump ? 3.5f : 1.5f) * S, Math.Min(1, dt * rate));
+            }
+            V2 bU = U.Rot(pitchS), bF = bU.Right() * Facing;
             for (int i = 0; i < 8; i++)
             {
                 Leg L = Legs[i]; int side = L.Near ? -1 : 1;
                 if (L.Lost) { L.Planted = false; L.Stepping = false; L.Hip = Pos + F * L.HipF; L.Knee = L.Ankle = L.Tip = L.Foot = L.Hip + F * (2 * S) - U * (2 * S); continue; }
-                L.Hip = Pos + BobOff + F * L.HipF + U * ((L.Near ? 0.5f : 1.5f) * S);
+                L.Hip = Pos + BobOff + bU * liftS + bF * L.HipF + bU * ((L.Near ? 0.5f : 1.5f) * S);
                 bool house = G != null && G.IsHouse;
                 float fx = L.RestF + (L.Near ? 0 : (house ? 6 : 3) * S);
                 float uy = M.Lerp(-CurH, side * (house ? 24 : 15) * S, webMix);
@@ -876,9 +911,9 @@ namespace DeskSpider
 
         public void Draw(Canvas c, uint col, uint dim, uint halo, uint silk, uint silkHalo)
         {
-            V2 keep = Pos; Pos += BobOff; drawing = true;
+            V2 keep = Pos, keepU = U; Pos += BobOff + U * liftS; U = U.Rot(pitchS); drawing = true;
             try { DrawInner(c, col, dim, halo, silk, silkHalo); }
-            finally { Pos = keep; drawing = false; }
+            finally { Pos = keep; U = keepU; drawing = false; }
         }
         void DrawInner(Canvas c, uint col, uint dim, uint halo, uint silk, uint silkHalo)
         {
@@ -958,7 +993,13 @@ namespace DeskSpider
             c.Line(Spin, Spin + F * (1.5f * s), col, halo);
         }
 
-        public bool HitTest(V2 p) { return V2.Dist(p, Pos + F * (4 * S)) < 9 * S || V2.Dist(p, AbdC) < 11 * S; }
+        // where the body is drawn (risen and pitched toward what it's watching), with a grab radius small spiders can still be caught by
+        public bool HitTest(V2 p)
+        {
+            V2 bU = U.Rot(pitchS), bF = bU.Right() * Facing, c = Pos + BobOff + bU * liftS;
+            float r = Math.Max(9 * S, 10);
+            return V2.Dist(p, c + bF * (4 * S)) < r || V2.Dist(p, c) < r || V2.Dist(p, c - bF * (10 * S)) < Math.Max(11 * S, 10);
+        }
 
         // jumping spider: a big boxy head with two huge front eyes, a short abdomen, chunky front legs
         void DrawJumperBody(Canvas c, uint col, uint dim, uint halo)
@@ -2140,6 +2181,9 @@ namespace DeskSpider
             var thoughtsItem = new ToolStripMenuItem("Show thoughts") { Checked = true, CheckOnClick = true };
             thoughtsItem.CheckedChanged += delegate { ShowThoughts = thoughtsItem.Checked; };
             menu.Items.Add(thoughtsItem);
+            var panelItem = new ToolStripMenuItem("Status panel (top right)") { Checked = ShowPanel, CheckOnClick = true };
+            panelItem.CheckedChanged += delegate { SetStatusPanel(panelItem.Checked); };
+            menu.Items.Add(panelItem);
             menu.Items.Add("Fly window...", null, delegate { if (flyPanel == null || flyPanel.IsDisposed) flyPanel = new FlyPanel(this); flyPanel.Show(); flyPanel.Activate(); });
             menu.Items.Add("Build a web now", null, delegate { if (Br.BuildingWeb != null) M.Log("menu: already building"); else { Br.ForceBuild = true; Br.Restart(); } });
             menu.Items.Add("Invite a mate", null, delegate { InviteMate(); });
@@ -2205,6 +2249,7 @@ namespace DeskSpider
 
             tray = new NotifyIcon();
             tray.Icon = MakeIcon(); tray.Text = Name; tray.ContextMenuStrip = menu; tray.Visible = true;
+            try { SetStatusPanel(ShowPanel); } catch (Exception ex) { M.Log("status panel: " + ex.Message); }
         }
 
         // a short note from the tray icon, for things the user asked for that can't happen right now
@@ -2847,9 +2892,17 @@ namespace DeskSpider
                     float roomV = dy > 0 ? v.B - C.Y : C.Y - v.A;
                     if (roomH < 90 || roomV < 90) continue;
                     float wf = WebSizeFactor(); float a = Math.Min(roomH - 5, M.R(120, 240) * wf), b = Math.Min(roomV - 5, M.R(120, 240) * wf);
-                    V2 A = new V2(C.X + dx * a, C.Y), B = new V2(C.X, C.Y + dy * b);
-                    var poly = new V2[] { C, A, B };
-                    if (!RegionFree(poly)) continue;
+                    // something in the way (a window's corner): a smaller web tucked further into the corner may still fit
+                    V2 A = new V2(0, 0), B = new V2(0, 0); V2[] poly = null;
+                    for (int tries = 0; tries < 4; tries++)
+                    {
+                        A = new V2(C.X + dx * a, C.Y); B = new V2(C.X, C.Y + dy * b);
+                        poly = new V2[] { C, A, B };
+                        if (RegionFree(poly)) break;
+                        poly = null; a *= 0.75f; b *= 0.75f;
+                        if (a < 85 || b < 85) break;
+                    }
+                    if (poly == null) continue;
                     float la = V2.Dist(B, C), lb = V2.Dist(A, C), lc = V2.Dist(A, B);
                     V2 inc = (A * la + B * lb + C * lc) / (la + lb + lc);
                     V2 hub = V2.Lerp(inc, (A + B + C) / 3f, 0.5f);
@@ -3110,6 +3163,7 @@ namespace DeskSpider
         void Render()
         {
             Cv.BeginFrame();
+            DrawPanel();                                       // the status card sits under everything the spider draws
             for (int pass = 0; pass < 2; pass++)
             {
                 Cv.Halo = pass == 0;

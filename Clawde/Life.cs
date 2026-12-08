@@ -288,7 +288,7 @@ namespace DeskSpider
             Cleanup(); stack.Clear(); waiting = false;
             stack.Push(Wrap(Investigate(s, st), 1, "curious"));
         }
-        float investigateEndT = -99;
+        float investigateEndT = -99; float shakeCd;
 
         IEnumerator Investigate(Spring s, float st)
         {

@@ -23,7 +23,7 @@ namespace DeskSpider
         {
             { "pluck", "testing the lines" }, { "build-tangle", "spinning a tangle" }, { "build-gumfoot", "sticky lines down" }, { "build-retreat", "making a retreat" },
             { "track", "eyes on it..." }, { "watch-male", "who's this?" }, { "defend-sac", "get away!" }, { "huddle", "brr, cold" }, { "brace", "holding on tight" }, { "wait-wind", "too windy to spin" }, { "clear-skin", "tidying up" }, { "bask", "basking" }, { "patrol", "patrolling" }, { "groom", "cleaning up" },
-            { "decorate", "decorating!" }, { "drink", "sip sip" }, { "hunt", "food!" }, { "wander", "exploring" },
+            { "decorate", "decorating!" }, { "drink", "sip sip" }, { "shake", "shaking it dry" }, { "hunt", "food!" }, { "wander", "exploring" },
             { "day-retreat", "too bright. nap" }, { "survey", "nice spot?" }, { "build-frame", "building a web" },
             { "build-radials", "laying spokes" }, { "build-spiral", "sticky spiral" }, { "repair", "fixing that" }, { "tighten", "pulling it taut" }, { "whirl", "can't see me!" }, { "bolt", "nope!" }, { "drag", "dragging it home" }, { "feed-spider", "spider for dinner" }, { "hide", "..." }, { "prowl", "night prowl" },
             { "investigate", "what's that?" }, { "stalk", "a fly... shh" }, { "creep", "shhh..." }, { "pounce", "got you!" },
@@ -108,6 +108,8 @@ namespace DeskSpider
                 // hovering: a little status card
                 a = hoverT;
                 rows.Add(new Row { Text = Name.ToUpperInvariant(), Bar = -1 });
+                rows.Add(new Row { Text = SpeciesName(Species).ToUpperInvariant() + (IsChild && ArgKin.Length == 0 ? " (HOUSEMATE)" : ""), Bar = -1 });
+                if (WeatherMood != null) rows.Add(new Row { Text = "FEELS " + WeatherMood.ToUpperInvariant(), Bar = -1 });
                 rows.Add(new Row { Text = (actP >= 0 ? actLabel : Doing()).ToUpperInvariant(), Bar = actP, Col = cBarAct, Under = true });
                 rows.Add(new Row { Text = "FOOD", Bar = Energy / 100f, Col = Energy < 30 ? cBarLow : cBarFood });
                 if (Stage < AdultStage) rows.Add(new Row { Text = "GROW " + Stage + "/5", Bar = Math.Min(1, Growth), Col = cBarGrow });

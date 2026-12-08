@@ -1619,6 +1619,19 @@ namespace DeskSpider
                         continue;
                     }
                 }
+                if (g.Time > shakeCd && g.Rain < 0.05f && sp.Mode == SMode.Walk && g.WetShare(w) > 0.35f)
+                {
+                    // rain's over: bounce the web so the beads fall instead of weighing it down
+                    shakeCd = g.Time + M.R(60, 120);
+                    State = "shake"; M.Log("shaking the rain off the web");
+                    for (int k = 0; k < 3; k++)
+                    {
+                        if (sp.Interrupted) yield break;
+                        g.ShakeWeb(w, 1 - k * 0.25f);
+                        yield return Wait(M.R(0.35f, 0.6f));
+                    }
+                    State = "hub";
+                }
                 if (g.Time > drinkCd && sp.Mode == SMode.Walk)
                 {
                     drinkCd = g.Time + M.R(70, 160);
@@ -2151,15 +2164,34 @@ namespace DeskSpider
                 float dt = (float)Math.Min(0.05, Math.Max(0.001, now - last)); last = now;
                 try
                 {
+                    double t0 = sw.Elapsed.TotalSeconds;
                     if (!Paused) for (int k = 0, steps = Math.Max(Online ? TimeScale : 1, SimSpeed); k < steps; k++) Update(dt);
+                    double t1 = sw.Elapsed.TotalSeconds;
                     Render();
+                    if (Debug) { dbgU += t1 - t0; dbgR += sw.Elapsed.TotalSeconds - t1; }
                 }
                 catch (Exception ex) { M.Log(ex.ToString()); }
                 Native.DwmFlush();
-                if (sw.Elapsed.TotalSeconds - now < 0.004) Thread.Sleep(Paused ? 30 : 2);
+                // 60 fps is plenty (a 120 Hz screen would otherwise double the work), and 30 when nothing much is going on
+                double frame = Paused ? 1 / 20.0 : Calm ? 1 / 30.0 : 1 / 60.0, spent = sw.Elapsed.TotalSeconds - now;
+                if (spent < frame - 0.002) Thread.Sleep((int)((frame - spent) * 1000));
             }
         }
 #endif
+
+        // quiet moments can be drawn at a lower frame rate without anyone noticing
+        int dbgFrames; double dbgU, dbgR;
+        bool Calm
+        {
+            get
+            {
+                if (Sp == null || Sp.Vel.Len > 6 || Sp.Mode != SMode.Walk || Male != null || Rain > 0.05f || Math.Abs(Wind) > 30 || drips.Count > 0) return false;
+                if (V2.Dist(CursorPos, Sp.Pos) < 300) return false;
+                foreach (var f in Flies) if (!f.Dead && f.Sp != null && !f.Wrapped) return false;
+                foreach (var e in Skins) if (e.Falling && !e.Landed) return false;
+                return true;
+            }
+        }
 
         void Update(float dt)
         {
@@ -2215,9 +2247,10 @@ namespace DeskSpider
             {
                 dbgT = 1f;
                 int planted = 0; foreach (var l in Sp.Legs) if (l.Planted) planted++;
-                M.Log(string.Format("mode={0} pos={1:0},{2:0} rope={3}/{4} len={5:0} routeDone={6} ri={7}/{8} rest={9} planted={10} webs={11} springs={12} brain={13} segs={14} wins={15} mood={16} hp={17:0} st={18:0} en={19:0} online={20}",
+                M.Log(string.Format("mode={0} pos={1:0},{2:0} rope={3}/{4} len={5:0} routeDone={6} ri={7}/{8} rest={9} planted={10} webs={11} springs={12} brain={13} segs={14} wins={15} mood={16} hp={17:0} st={18:0} en={19:0} online={20} fps={21} calm={22} upd={23:0.0}ms draw={24:0.0}ms",
                     Sp.Mode, Sp.Pos.X, Sp.Pos.Y, Sp.Rope, Sp.RopeMode, Sp.RopeLen, Sp.RouteDone, Sp.RI, Sp.Route == null ? 0 : Sp.Route.Count,
-                    Sp.Rest == null ? "null" : (Sp.Rest.Nd != null ? "node" : Sp.Rest.Hwnd + ":" + Sp.Rest.Side), planted, Webs.Count, ActiveSprings.Count, Br.State, World.Segs.Count, World.Wins.Count, Br.Mood, Health, Stamina, Energy, Online));
+                    Sp.Rest == null ? "null" : (Sp.Rest.Nd != null ? "node" : Sp.Rest.Hwnd + ":" + Sp.Rest.Side), planted, Webs.Count, ActiveSprings.Count, Br.State, World.Segs.Count, World.Wins.Count, Br.Mood, Health, Stamina, Energy, Online, FrameNo - dbgFrames, Calm, dbgU * 1000 / Math.Max(1, FrameNo - dbgFrames), dbgR * 1000 / Math.Max(1, FrameNo - dbgFrames)));
+                dbgFrames = FrameNo; dbgU = dbgR = 0;
             }
         }
         float dbgT; public bool Debug = File.Exists(Path.Combine(Plat.DataDir, "debug.flag")) || File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "debug.flag"));
@@ -2987,6 +3020,7 @@ namespace DeskSpider
             if (!Cv.Halo) DrawSkins();
             DrawMale(sh, hh);
             Sp.Draw(Cv, BodyColor(cSpider), cDim, hh, cSilk, sh);
+            DrawEyeshine();
             Sp.DrawExtras(Cv, cSpider, hh);
             DrawHud();
         }

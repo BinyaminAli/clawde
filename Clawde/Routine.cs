@@ -179,6 +179,37 @@ namespace DeskSpider
         class Drip { public V2 P; public float VY; }
         readonly List<Drip> drips = new List<Drip>();
         float dewNoteDay = -1;
+        public float WetShare(Web w)
+        {
+            int n = 0, wet = 0;
+            foreach (var s in w.Springs) if (s.Active && s.Kind != 3) { n++; if (s.Wet > 0.4f) wet++; }
+            return n == 0 ? 0 : wet / (float)n;
+        }
+        public void ShakeWeb(Web w, float k)
+        {
+            foreach (var n in w.Nodes) if (n.Active && !n.Pinned) n.PP = n.P - new V2(M.R(-1.5f, 1.5f), M.R(-2.5f, 2.5f)) * k;
+            foreach (var s in w.Springs)
+                if (s.Active && s.Wet > 0.2f)
+                {
+                    if (drips.Count < 80 && M.Chance(0.5f)) { var d = new Drip(); d.P = V2.Lerp(s.A.P, s.B.P, M.R(0.2f, 0.8f)); d.VY = M.R(20, 80); drips.Add(d); }
+                    s.Wet *= 0.55f;
+                }
+        }
+        // night: the secondary eyes catch the light, a pinprick of green-white
+        void DrawEyeshine()
+        {
+            if (Light > 0.35f || Cv.Halo || Sp.Mode == SMode.Fall) return;
+            float a = M.Clamp((0.35f - Light) / 0.25f, 0, 1);
+            V2 F = Sp.F, U = Sp.U; float s = Sp.S;
+            float fw = IsJumper ? 8.7f : IsHouse ? 9f : 7.6f, side = IsJumper ? 1.6f : 1.4f;
+            uint glow = Canvas.Col((byte)(90 * a), 170, 255, 190), core = Canvas.Col((byte)(255 * a), 230, 255, 235);
+            foreach (int sg in new[] { 1, -1 })
+            {
+                V2 e = Sp.Pos + F * (fw * s) + U * (sg * side * s);
+                Cv.Ellipse(e, F, U, 1.6f * s, 1.6f * s, 8, glow, 0);
+                Cv.Dot(e, core, 0);
+            }
+        }
         void UpdateDrips(float dt)
         {
             for (int i = drips.Count - 1; i >= 0; i--) { var d = drips[i]; d.VY += 900 * dt; d.P.Y += d.VY * dt; if (d.P.Y > World.V.B + 10 || d.VY > 1400) drips.RemoveAt(i); }

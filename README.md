@@ -69,6 +69,7 @@ Clawde updates itself. Each time it starts, the splash screen checks GitHub for 
   - day/night from your clock: rests in a retreat by day, moths at night;
   - rain storms send it to shelter under windows;
   - dew beads the web at dawn: drops glint in the low sun, heavy ones drip off, and it drinks them;
+  - after a shower it bounces the web to shake the rain off, and at night its eyes catch the light;
   - weather moods: cold makes it sluggish and keeps it tucked in at home, and a strong wind stops it spinning or dangling and has it clinging to its hub. Warm evenings bring the moths out, and it waits keenly at the hub;
   - a rare spider-hunting wasp (blue-black with orange wings) visits on warm, dry days. The spider freezes, faces it down or drops away.
 - **Moulting:** the cast skin is a little ragdoll. It hangs from its thread, swings in the breeze and can be batted with the pointer. Later the spider cuts it loose, and it tumbles down and lands in a heap.

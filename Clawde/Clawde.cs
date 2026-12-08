@@ -1430,17 +1430,9 @@ namespace DeskSpider
                 if (g.KnownLength > 6000) patience = patience / 2;           // it already knows the place: no need to go round it again
                 patience = Math.Min(patience, g.IsHouse ? 3 : 6);
                 if (ReplanNow) { ReplanNow = false; wanders = Math.Max(wanders, patience); }
-                if (wanders >= patience || (wanders >= 1 && M.Chance((g.Light > 0.7f ? 0.12f : 0.3f) * (1.2f - 0.6f * g.Curiosity))))
+                if (wanders >= 1 || g.KnownLength > 3000)          // after every leg of looking: is there somewhere good yet?
                 {
                     var w = g.FindSite(sp, wanders >= patience + 3);
-                    // weigh up what it found before deciding (the more options, the longer)
-                    if (g.SiteNotes.Count > 0)
-                    {
-                        var opts = new List<V2>(); var ns = new List<SiteNote>(g.SiteNotes); ns.Sort((x, y) => y.Score.CompareTo(x.Score));
-                        foreach (var n in ns) { if (opts.Count >= 4) break; opts.Add(n.Hub); }
-                        yield return Ponder(opts, Math.Min(3, 0.8f + 0.5f * opts.Count) * (0.6f + 0.6f * g.Tidy));
-                        if (sp.Interrupted) continue;
-                    }
                     // it holds out for something like what it had in mind, settling for less the longer it looks (or the hungrier it gets)
                     float need = Math.Max(0, 0.55f - 0.05f * Math.Max(0, wanders - patience) - 0.5f * g.Hunger);
                     if (w != null && g.LastFit < need && !g.IsHouse)
@@ -1449,15 +1441,57 @@ namespace DeskSpider
                         if (wanders > patience + 4) { g.ProjectTarget *= 0.85f; M.Log("PROJECT: lowering its sights to " + (int)g.ProjectTarget + "px"); }
                         w = null;
                     }
-                    if (w != null) { wanders = 0; g.ProjectTarget = -1; yield return Build(w); continue; }
+                    if (w != null)
+                    {
+                        // weigh up the best of what it found, briefly, before committing
+                        var opts = new List<V2>(); var ns = new List<SiteNote>(g.SiteNotes); ns.Sort((x, y) => y.Score.CompareTo(x.Score));
+                        foreach (var n in ns) { if (opts.Count >= 3) break; opts.Add(n.Hub); }
+                        if (opts.Count > 1) { yield return Ponder(opts, 0.6f + 0.3f * opts.Count); if (sp.Interrupted) continue; }
+                        wanders = 0; g.ProjectTarget = -1; yield return Build(w); continue;
+                    }
                     if (wanders > patience + 2 && g.ProjectTarget > 120) { g.ProjectTarget *= 0.8f; M.Log("PROJECT: nothing that size here (" + g.SiteWhy + "); lowering its sights to " + (int)g.ProjectTarget + "px"); }
                     if (wanders >= patience + 3) g.Explore(90);             // nothing it knows of will do: range further
                 }
                 if (wanders == 0) M.Log("SURVEY: looking around before building (patience " + patience + ", knows " + (int)g.KnownLength + "px of edges)");
                 if (g.Project > 500 && !g.Exploring && !g.IsHouse && wanders < patience) g.Explore(60);        // something big in mind: it ranges widely
                 wanders++;
-                yield return Wander();
+                yield return Scout();
             }
+        }
+
+        // Looking for somewhere to build: straight to the nearest stretch of surface it hasn't seen yet (the further and
+        // bigger the unknown, the more it pulls; a little randomness so it doesn't always sweep the same way), a quick
+        // look round on arrival, and on. Only once it knows everything in range does it fall back to strolling.
+        IEnumerator Scout()
+        {
+            State = "wander";
+            Seg best = null; float bestAt = 0, bestW = 0;
+            foreach (var s in g.World.Segs)
+            {
+                if (s.Len < 40) continue;
+                var kp = g.KnownPartOf(s);
+                // the unknown stretches of this surface: before what it knows of it, after, or all of it
+                var gaps = new List<float[]>();
+                if (kp == null) gaps.Add(new float[] { s.A, s.B });
+                else { if (kp.A - s.A > 40) gaps.Add(new float[] { s.A, kp.A }); if (s.B - kp.B > 40) gaps.Add(new float[] { kp.B, s.B }); }
+                foreach (var gp in gaps)
+                {
+                    float here = M.Clamp(s.Along(sp.Pos), gp[0], gp[1]);
+                    // aim a little way into the unknown, so arriving shows the rest of it
+                    float at = M.Clamp(here + (here <= gp[0] + 1 ? 1 : -1) * Math.Min(120, (gp[1] - gp[0]) * 0.5f), gp[0] + 5, gp[1] - 5);
+                    V2 p = s.At(at); if (!g.World.InMon(p)) continue;
+                    if (g.NearRivalGround(p) && Prio == 0) continue;
+                    float d = V2.Dist(p, sp.Pos);
+                    float wgt = (float)Math.Sqrt(gp[1] - gp[0]) / (1 + d / 350f) * M.R(0.6f, 1.4f) * g.PlaceScore(p);
+                    if (wgt > bestW) { bestW = wgt; best = s; bestAt = at; }
+                }
+            }
+            if (best == null) { yield return Wander(); yield break; }
+            yield return GoSurf(best, bestAt, 85);
+            // a quick look round
+            sp.HasLook = true; sp.Look = sp.Pos + V2.FromAngle(M.R(0, 6.28f)) * 80;
+            yield return Wait(M.R(0.4f, 1.0f));
+            sp.HasLook = false;
         }
 
         IEnumerator Wander()
@@ -1498,7 +1532,7 @@ namespace DeskSpider
                 }
                 if (hi > lo) yield return GoSurf(s, M.R(lo, hi), 75);
             }
-            yield return Wait(M.R(3, 9));
+            yield return Wait(MyWeb == null ? M.R(0.5f, 1.5f) : M.R(3, 9));
         }
 
         IEnumerator Cast(Node a, Node b)
@@ -3224,6 +3258,17 @@ namespace DeskSpider
             V2 dir = f.Sp == null ? f.Vel.Norm() : new V2(0, 1);
             if (dir.Len2 < 0.5f) dir = new V2(1, 0);
             V2 pr = dir.Right();
+            if (f.Kind == "ant")
+            {
+                // an ant stuck in the silk, legs going
+                uint ab = Canvas.Col(255, 62, 30, 20); V2 ad = f.Sp != null ? (f.Sp.B.P - f.Sp.A.P).Norm() : new V2(1, 0), au = ad.Right();
+                float kick = f.Struggle < 0.06f ? 1.4f : 0.4f;
+                for (int k = -1; k <= 1; k++) { V2 hip = f.P + ad * (k * 1.2f * s * 0.62f); Cv.Line(hip, hip + au * (2.4f * s * 0.62f) + ad * (k * kick), ab, 0); Cv.Line(hip, hip - au * (2.4f * s * 0.62f) - ad * (k * kick), ab, 0); }
+                Cv.Ellipse(f.P + ad * (2.8f * s * 0.62f), ad, au, 1.5f * s * 0.62f, 1.3f * s * 0.62f, 8, ab, hh);
+                Cv.Ellipse(f.P - ad * (2f * s * 0.62f), ad, au, 2.4f * s * 0.62f, 1.8f * s * 0.62f, 10, ab, hh);
+                if (f.Wrap > 0) { int n = (int)(f.Wrap * 5); for (int i = 0; i < n; i++) { V2 d = V2.FromAngle(i * 1.3f + f.Wrap * 3); Cv.Line(f.P - d * (3 * s), f.P + d * (3 * s), cSilk, 0); } }
+                return;
+            }
             if (f.Kind == "gnat")
             {
                 Cv.Dot(f.P, cFly, hh);

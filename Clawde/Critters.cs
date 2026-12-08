@@ -190,6 +190,7 @@ namespace DeskSpider
                     else { a.Carry.P = new V2(a.X + a.Dir * 4.5f, a.Y - 4.5f); a.Carry.T = Math.Min(a.Carry.T, 40); a.Carry.Landed = true; }
                 }
             }
+            AntsInSilk(dt);
             // lost the way home (the nest's window closed): after a long while they just slip away
             foreach (var a in Ants) if (a.Home && !a.Falling && (nestLost || !nestOpen) && a.Life > a.HomeT + 60) a.Gone = true;
             foreach (var a in Ants) if (a.Gone && a.Carry != null) { a.Carry.Landed = false; a.Carry.Vel = new V2(0, 0); a.Carry = null; }
@@ -379,6 +380,31 @@ namespace DeskSpider
         }
 
         // drawn small, with the same contrast outline as the spider, so a trail shows up on dark title bars and the taskbar
+        // an ant walking into silk where a web comes down to its ledge can get stuck in it, and then it's prey like
+        // any other: struggling, shaking the web, waiting for the spider
+        void AntsInSilk(float dt)
+        {
+            if (ActiveSprings.Count == 0) return;
+            foreach (var a in Ants)
+            {
+                if (a.Gone || a.Falling || a.Delay > 0 || a.Home) continue;
+                V2 p = new V2(a.X, a.Y - 2);
+                foreach (var s in ActiveSprings)
+                {
+                    if (s.Kind == 3 || s.W.Dragline) continue;
+                    float t, d = M.SegDist(p, s.A.P, s.B.P, out t);
+                    if (d > 2.5f) continue;
+                    float stick = (s.Kind == 2 ? 0.9f * s.W.Stick : 0.12f) * (a.Soldier ? 0.6f : 1);
+                    if (!M.Chance(stick * dt * 3)) continue;
+                    var f = new Fly { Kind = "ant", P = p, Sp = s, St = t, Struggle = 0.2f };
+                    Flies.Add(f); a.Gone = true;
+                    if (a.Carry != null) { a.Carry.Landed = false; a.Carry.Vel = new V2(0, 0); a.Carry = null; }
+                    if (Debug) M.Log("an ant got stuck in the silk at " + (int)p.X + "," + (int)p.Y);
+                    break;
+                }
+            }
+        }
+
         void DrawAnts(uint halo)
         {
             uint body = Canvas.Col(255, 62, 30, 20), leg = Canvas.Col(230, 55, 28, 18);

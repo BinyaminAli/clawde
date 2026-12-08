@@ -25,8 +25,16 @@ namespace DeskSpider
         int panelSlotT; int panelSlot;
 
         // a pixel of the panel, unless a window is over that spot
+        // the card keeps out of the way: it fades out when the pointer isn't near it, and back in when it comes over
+        float panelVis = 1; int panelTick = Environment.TickCount, panelNearTick = Environment.TickCount;
         void PPut(int x, int y, uint c)
         {
+            if (panelVis < 0.999f)
+            {
+                if (panelVis <= 0.01f) return;
+                uint f = (uint)(panelVis * 256);
+                c = ((((c & 0x00FF00FFu) * f) >> 8) & 0x00FF00FFu) | ((((c >> 8) & 0x00FF00FFu) * f) & 0xFF00FF00u);
+            }
             for (int i = 0; i < panelCover.Count; i++) { var r = panelCover[i]; if (x >= r.L && x < r.R && y >= r.T && y < r.B) return; }
             Cv.Put(x, y, c);
         }
@@ -85,7 +93,16 @@ namespace DeskSpider
             int bx = mon.R - W - 20, by = mon.T + 20 + panelSlot * (h + 10);
             if (Debug) { var f = Path.Combine(Plat.DataDir, "panelxy.flag"); if (File.Exists(f)) try { var xy = File.ReadAllText(f).Split(' '); bx = int.Parse(xy[0]); by = int.Parse(xy[1]); } catch { } }
             bx -= bx % P; by -= by % P;
-            PanelRect = new RC { L = bx, T = by, R = bx + W, B = by + h }; PanelShown = true;
+            PanelRect = new RC { L = bx, T = by, R = bx + W, B = by + h };
+            {
+                int now = Environment.TickCount; float pdt = Math.Min(0.1f, (now - panelTick) / 1000f); panelTick = now;
+                bool near = cursor.X > bx - 30 && cursor.X < bx + W + 30 && cursor.Y > by - 30 && cursor.Y < by + h + 30;
+                if (near) panelNearTick = now;
+                bool want = near || now - panelNearTick < 2500;                         // lingers a moment after the pointer leaves
+                panelVis = M.Clamp(panelVis + (want ? 6 : -1.5f) * pdt, 0, 1);
+            }
+            PanelShown = panelVis > 0.5f;
+            if (panelVis <= 0.01f) { EyeShown = false; return; }
 
             panelCover.Clear();
             var me = PanelRect;
@@ -102,7 +119,7 @@ namespace DeskSpider
             // the spider's-eye button, top right of the card: four eyes, lit when the thinking view is on
             {
                 int ex = bx + W - pad - 11 * P, ey = y;
-                EyeRect = new RC { L = ex - 2 * P, T = ey - 2 * P, R = ex + 13 * P, B = ey + 9 * P }; EyeShown = true;
+                EyeRect = new RC { L = ex - 2 * P, T = ey - 2 * P, R = ex + 13 * P, B = ey + 9 * P }; EyeShown = panelVis > 0.5f;
                 foreach (var r in panelCover) if (ex >= r.L && ex < r.R && ey >= r.T && ey < r.B) EyeShown = false;
                 uint lit = ShowKnow ? Canvas.Col(255, 120, 230, 140) : Canvas.Col(255, 150, 140, 130), rim = HoverEye ? accent : ink;
                 PBlock(ex - P, ey - P, 13 * P, 8 * P, rim); PBlock(ex, ey, 11 * P, 6 * P, Canvas.Col(255, 40, 30, 26));

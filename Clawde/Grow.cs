@@ -206,8 +206,12 @@ namespace DeskSpider
             }
 
             // supports: from a knot of the web out to a surface (for a slack knot: something to hang it from)
-            var src = new List<Node>(); foreach (var n in act) if (!n.Pinned || n == w.Hub) src.Add(n);
-            if (src.Count == 0) src.Add(w.Hub);
+            // an orb weaver only ever moors its frame: extra anchor lines from the frame threads, running on outward
+            // from the hub the way the frame already pulls (never from the capture spiral or the radials)
+            var src = new List<Node>();
+            if (sheet) { foreach (var n in act) if (!n.Pinned || n == w.Hub) src.Add(n); }
+            else if (w.Frame != null) { var seen = new HashSet<Node>(); foreach (var fl in w.Frame) if (fl != null) foreach (var fs in fl) foreach (var n in new Node[] { fs.A, fs.B }) if (n.Active && !n.Pinned && seen.Add(n)) src.Add(n); }
+            if (src.Count == 0) { if (!sheet) goto doneSupports; src.Add(w.Hub); }
             for (int i = 0; i < 16; i++)
             {
                 Node n = src[M.Rng.Next(src.Count)]; Node n2 = src[M.Rng.Next(src.Count)];
@@ -215,9 +219,11 @@ namespace DeskSpider
                 bool slack = !Firm(n, tm);
                 V2 outw = n.P - cen; outw = outw.Len > 4 ? outw.Norm() : V2.FromAngle(M.R(0, 6.28f));
                 if (slack) outw = (outw + new V2(0, -1.2f)).Norm();                     // a slack knot wants holding up
+                if (!sheet) { V2 fromHub = n.P - w.Hub.P; if (fromHub.Len > 4) outw = fromHub.Norm(); }
+                float spread = sheet ? 1.2f : 0.6f;
                 for (int j = 0; j < 4; j++)
                 {
-                    V2 d = outw.Rot(M.R(-1.2f, 1.2f)); Seg s; float t;
+                    V2 d = outw.Rot(M.R(-spread, spread)); Seg s; float t;
                     if (!RayHit(n.P, d, reach, out s, out t) || t < 25) continue;
                     V2 p = n.P + d * t;
                     var kp = KnownPart(s); if (kp == null) continue;
@@ -228,10 +234,11 @@ namespace DeskSpider
                     var pr = new Prop { From = n, ToP = p, Seg = s, Kind = "support" };
                     pr.Value = (0.25f + 0.9f * nov + 0.5f * novM) * grow * (sheet && !founded ? 1.2f : 1) + 0.12f * Math.Min(6, prey) + 0.35f * Stability(s.Hwnd) + (slack ? 1.1f : 0);
                     pr.Cost = t;
-                    pr.Why = slack ? "holding up a slack part of the web" : "support line " + (int)t + "px" + (prey > 1 ? ", flies pass here" : "") + (nov > 0.8f ? ", new ground" : "");
+                    pr.Why = !sheet ? "mooring the frame to " + (s.Hwnd == IntPtr.Zero ? "the screen edge" : "a window") + ", " + (int)t + "px" : slack ? "holding up a slack part of the web" : "support line " + (int)t + "px" + (prey > 1 ? ", flies pass here" : "") + (nov > 0.8f ? ", new ground" : "");
                     props.Add(pr);
                 }
             }
+            doneSupports:
             if (sheet)
             {
                 // braces: web knot to firm web knot on another line, spreading the load (and tying the retreat in)
@@ -405,7 +412,7 @@ namespace DeskSpider
             if (!sp.Interrupted && laid > 0) yield return Inspect(w, 4);
             if (w.Grows) Settle(w);
             M.Log("GROW: laid " + laid + " strand" + (laid == 1 ? "" : "s") + "; web now " + (int)w.Extent() + "px");
-            w.NextGrowT = g.Time + M.R(90, 300) * (1.6f - g.Restless);
+            w.NextGrowT = g.Time + M.R(40, 140) * (1.6f - g.Restless);
             State = was;
         }
 
@@ -564,8 +571,9 @@ namespace DeskSpider
         // is it time to work on the web again?
         bool WantsToGrow(Web w)
         {
-            return w != null && w.Complete && !w.Abandoned && g.Time > w.NextGrowT && g.Silk > g.SilkCap * 0.45f
-                && g.Hunger < 0.6f && g.Fear < 0.3f && Prio == 0;
+            if (w != null && !w.Grows && w.GrownN >= 2 + (int)(3 * g.Restless)) return false;     // an orb: a few moorings, no more
+            return w != null && w.Complete && !w.Abandoned && g.Time > w.NextGrowT && g.Silk > g.SilkCap * 0.3f
+                && g.Hunger < 0.75f && g.Fear < 0.3f && Prio == 0;
         }
     }
 }

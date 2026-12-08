@@ -195,7 +195,7 @@ namespace DeskSpider
             {
                 if (!ok[k] || radEnd[k] == null) continue;
                 float Lk = len[k], margin = M.Clamp(Lk * 0.06f, 6, 14), outline = Math.Min(Lk, egg(dirs[k]) * 1.04f) - margin;
-                if (Stage <= 2) outline = Math.Min(outline, 50 + 30 * Stage);
+                if (Stage <= 2) outline = Math.Min(outline, 90 + 45 * Stage);
                 outline = Math.Min(outline, CaptureR * M.R(0.92f, 1.05f));
                 var marks = new List<KeyValuePair<float, long>>();     // radius -> tag (kind*1e6 + index)
                 for (int h = 0; h < hubR.Length; h++) if (hubR[h] < Lk * 0.5f) marks.Add(new KeyValuePair<float, long>(hubR[h], 0 * 1000000L + h));

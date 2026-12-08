@@ -101,6 +101,7 @@ namespace DeskSpider
         }
 
         // the part of a seg it knows about, or null
+        public Seg KnownPartOf(Seg s) { return KnownPart(s); }
         Seg KnownPart(Seg s)
         {
             KnownSurf ks; if (!known.TryGetValue(SurfKey(s.Hwnd, s.Side), out ks)) return null;
@@ -167,10 +168,10 @@ namespace DeskSpider
 
         // ---------------- silk
         public float Silk = -1; float lastEnergyForSilk = -1;
-        public float SilkCap { get { return 9000 + 4000 * Math.Min(Stage, AdultStage); } }
+        public float SilkCap { get { return 12000 + 5000 * Math.Min(Stage, AdultStage); } }
         public bool SilkResting;
         public bool SilkLow { get { return Silk >= 0 && Silk < SilkCap * 0.05f; } }
-        static float SilkCost(Spring s) { return V2.Dist(s.A.P, s.B.P) * (s.Kind == 2 ? 1.6f : s.Kind == 3 ? 0.5f : 1f); }
+        static float SilkCost(Spring s) { return V2.Dist(s.A.P, s.B.P) * (s.Kind == 2 ? 1.2f : s.Kind == 3 ? 0.5f : 1f); }
 
         void UpdateSilk(float dt)
         {
@@ -192,7 +193,7 @@ namespace DeskSpider
                 }
             }
             // the glands refill slowly (about two hours from empty), faster at rest, barely at all when starving
-            float regen = SilkCap / 7200f * (SilkResting ? 4 : 1) * (Energy > 30 ? 1 : 0.3f);
+            float regen = SilkCap / 2400f * (SilkResting ? 4 : 1) * (Energy > 30 ? 1 : 0.3f);
             // and a meal goes partly into silk
             if (lastEnergyForSilk >= 0 && Energy > lastEnergyForSilk + 0.5f) Silk += (Energy - lastEnergyForSilk) * SilkCap / 160f;
             lastEnergyForSilk = Energy;
@@ -363,7 +364,8 @@ namespace DeskSpider
             {
                 var c = cands[i]; if (c.Score <= 0) break;
                 // the capture area: what this spider can work and afford, whatever the span of its framework
-                CaptureR = Math.Min(c.Size * 0.9f, 55 + 110 * (float)Math.Sqrt(Ambition()) * (Time < grandUntil ? (float)Math.Sqrt(grandMul) : 1));
+                // the capture spiral fills most of the frame it has: an orb weaver doesn't hang a small spiral in a big frame
+                CaptureR = Math.Min(c.Size * 0.9f, Math.Max(Project * 0.6f, 90 + 120 * (float)Math.Sqrt(Ambition()) * (Time < grandUntil ? (float)Math.Sqrt(grandMul) : 1)));
                 var w = Design(c.Poly, c.Vh, c.Vs, c.Surf, c.Eh, c.Es, c.Hub);
                 if (w == null || w.Hub == null) continue;
                 float cost = WebCost(w);

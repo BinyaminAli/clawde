@@ -57,11 +57,32 @@ Not every spider builds big; some should surprise us.
 - **Diagnostics overlay** (tray menu: "Show what it knows"). Remembered surfaces, candidate sites coloured
   by score, the chosen site and the reason it won. Silk is shown on the status card.
 
-### Phase 2: progressive sheet building (house / funnel spiders)
-Replace the funnel template with local construction decisions. The spider picks a retreat, then
-repeatedly chooses the next strand from what it can reach: support lines to newly found surfaces,
-fill strands across the biggest open gap in the sheet, and reinforcement of paths it uses a lot. A
-thin gap grows a long, thin sheet; open space grows a sprawling one. The tube is built densest.
+### Phase 2: progressive sheet building (house / funnel spiders) (shipped in v1.45)
+The funnel template is gone. The house spider picks a retreat corner by the room around it to grow
+into (not by whether a web of a given size fits), spins the tube, and then grows the sheet by local
+decisions (Grow.cs), foundation first, ring by ring out from the retreat:
+1. **Frame:** bridge lines strung between two surfaces it knows (any surfaces within its present
+   reach, not just the corner's two walls), and support lines from the web out to surfaces.
+2. **Tie-in:** braces from the retreat into the frame, and from any slack knot to a firm one.
+3. **Weave:** zig-zag threads between two frame lines that meet at an angle, knot i on one to knot
+   n-i on the other. The straight threads cross to trace a curve, as in string art.
+4. **Knit:** short fills, but only between knots that are actually held taut.
+
+Then it reaches further out and repeats. Within each stage it takes the nearest job worth doing.
+Every thread is laid pre-tensioned (bridges hardest). Slack is taken up as it goes, and on
+inspection rounds it plucks loose threads and reels them in. That stops short of knots already
+under strain, so it can't ratchet the web tight until it snaps. A grown sheet is never replaced
+wholesale. It is mended, tightened and added to for as long as the spider lives there.
+
+**Where the droop came from.** Measured, not guessed (the debug `SAG:` log line): 40 of 66 springs
+were *slack* (rest length 30% longer than the thread), not over-stretched. So the solver was keeping
+up. The template laid the tube at natural length while the ties around it were pulled 3–6% tighter,
+which slackened the tube, and the sheet hung off a few taut lines. Nothing ever took up slack.
+
+**Windows are solid.** A window dragged into a web shoves the silk out ahead of its edge (a few px a
+step). Threads strain and the overstretched ones snap. Once the window stops, the spider looks the
+web over, takes up the slack and restarts its build cycle. Maximised and full-screen windows don't
+push; the web is just behind them.
 
 ### Phase 3: continuous development
 A finished web keeps changing. It extends toward regions where prey keeps passing uncaught, adds

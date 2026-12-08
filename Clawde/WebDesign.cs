@@ -40,9 +40,11 @@ namespace DeskSpider
         // the sheet's fine silk between the threads, drawn as a faint haze over each intact cell of the weave
         void DrawSheetHaze(Web w)
         {
-            if (w.SheetRows.Count < 2) return;
             int al = w.Abandoned ? 12 : (int)(34 * (1 - 0.5f * w.Wear));
             uint haze = Canvas.Col(al, 225, 230, 236);
+            foreach (var t in w.Tris)                                   // a grown sheet: every closed triangle of silk
+                if (t[0].Active && t[1].Active && t[2].Active) FillTri(t[0].P, t[1].P, t[2].P, haze);
+            if (w.SheetRows.Count < 2) return;
             foreach (var rad in w.SheetRows)
                 for (int k = 0; k + 1 < rad.Count; k++)
                 {

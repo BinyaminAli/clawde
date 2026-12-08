@@ -442,23 +442,33 @@ namespace DeskSpider
             var ties = new Dictionary<Node, Node>();
             for (int k = 0; k <= K; k++)
             {
-                S(F[k], Wl[k], 2, 1f);
-                if (k > 0) { S(F[k - 1], F[k], 1, 1f); S(Wl[k - 1], Wl[k], 1, 1f); S(F[k - 1], Wl[k], 2, 1f); S(Wl[k - 1], F[k], 2, 1f); }
-                var tf = OnFloor(Math.Max(3, Fx(F[k].P) - 3)); S(tf, F[k], 1, 0.97f); ties[F[k]] = tf;
-                var tw = OnWall(Math.Max(3, Fy(Wl[k].P) - 3)); S(tw, Wl[k], 1, 0.97f); ties[Wl[k]] = tw;
+                // every thread of the tube laid under the same light tension, the ties to the surfaces a little harder:
+                // (laid at its natural length, the tube went slack as soon as the ties pulled it into shape)
+                S(F[k], Wl[k], 2, 0.97f);
+                if (k > 0) { S(F[k - 1], F[k], 1, 0.97f); S(Wl[k - 1], Wl[k], 1, 0.97f); S(F[k - 1], Wl[k], 2, 0.97f); S(Wl[k - 1], F[k], 2, 0.97f); }
+                var tf = OnFloor(Math.Max(3, Fx(F[k].P) - 3)); S(tf, F[k], 1, 0.95f); ties[F[k]] = tf;
+                var tw = OnWall(Math.Max(3, Fy(Wl[k].P) - 3)); S(tw, Wl[k], 1, 0.95f); ties[Wl[k]] = tw;
             }
             // her station is at the mouth of the tube, facing out over the sheet (the tube behind is the retreat),
             // slung from both surfaces directly so her weight doesn't drag the tube down into the corner
             int mid = K - 1;
             w.Hub = w.AddNode(C + u * (14 + Lf * (mid + 0.5f) / K));
-            S(w.Hub, F[mid], 1, 1f); S(w.Hub, Wl[mid], 1, 1f); S(w.Hub, F[mid + 1], 1, 1f); S(w.Hub, Wl[mid + 1], 1, 1f);
-            S(OnFloor(Math.Max(3, Fx(w.Hub.P) - 2)), w.Hub, 1, 0.98f); S(OnWall(Math.Max(3, Fy(w.Hub.P) - 2)), w.Hub, 1, 0.98f);
+            S(w.Hub, F[mid], 1, 0.97f); S(w.Hub, Wl[mid], 1, 0.97f); S(w.Hub, F[mid + 1], 1, 0.97f); S(w.Hub, Wl[mid + 1], 1, 0.97f);
+            S(OnFloor(Math.Max(3, Fx(w.Hub.P) - 2)), w.Hub, 1, 0.95f); S(OnWall(Math.Max(3, Fy(w.Hub.P) - 2)), w.Hub, 1, 0.95f);
             var mo = w.AddNode(C + u * (14 + Lf + 7)); w.SheetMouth = mo;
-            S(F[K], mo, 1, 1f); S(Wl[K], mo, 1, 1f);
+            S(F[K], mo, 1, 0.97f); S(Wl[K], mo, 1, 0.97f);
             // the order she lays the tube: from the corner outward, a ring at a time, her retreat once it's enclosed
             w.SheetPath.Add(ties[F[0]]);
             for (int k = 0; k <= K; k++) { w.SheetPath.Add(F[k]); w.SheetPath.Add(Wl[k]); if (k == mid + 1) w.SheetPath.Add(w.Hub); }
             w.SheetPath.Add(mo);
+
+            // the sheet itself isn't planned: it's grown from the mouth strand by strand (Grow.cs), as far and in
+            // whatever directions the surroundings, her silk and her ambition allow
+            w.Grows = true;
+            foreach (var n in w.Nodes) if (!n.Pinned) { w.SheetSet.Add(n); w.Tube.Add(n); }
+            foreach (var sg in w.SheetS) w.Link(sg.A, sg.B);
+            if (Debug) M.Log("WEB design: funnel retreat, tube " + (K + 1) + " rings; the sheet will be grown");
+            if (w.Grows) return w;
 
             // 2. the rim
             float fa = a - 6, fb = b - 6;
@@ -844,6 +854,11 @@ namespace DeskSpider
             foreach (var kv in w.SheetX) if (!kv.Value.Active && kv.Key.Active && kv.Value.B.Active) w.Activate(kv.Value, Taut(w, kv.Value));
             Settle(w);
             LetGoAll();                                     // (anything still not tied in is a loose end, trimmed next)
+            if (w.Grows)
+            {
+                State = "build-sheet";
+                yield return GrowSession(w, 25 + (int)(25 * g.Ambition()), "laying out the first of the sheet from the retreat");
+            }
         }
 
         // loose ends: a thread that ends in mid-air (tied to nothing) is reeled in and eaten, the way a spider tidies

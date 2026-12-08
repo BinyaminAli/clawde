@@ -329,6 +329,7 @@ namespace DeskSpider
         public List<Node> Nodes = new List<Node>();
         public List<Spring> Springs = new List<Spring>();
         public Node Hub; public bool Complete, Damaged, Building, Dragline; public float Age, Life = -1;
+        public float PushedT = -999, Pushed;                  // a window shoved into it: when, and how much (px of knot travel)
         public float BuiltT = -1, LastCatchT = -1, DecayT, Idle; public List<V2> Deco; public int DecoN; public int Catches; public bool Abandoned; public float Tenure = M.R(900, 2400);
         public string NetId; public int NextSid;
         public List<Node> Verts; public bool[] SurfEdge; public List<Spring>[] Frame;
@@ -1390,8 +1391,22 @@ namespace DeskSpider
                 if (MyWeb != null && !MyWeb.Complete && MyWeb.Resume && Usable(MyWeb)) { yield return Build(MyWeb); continue; }
                 if (MyWeb != null && Usable(MyWeb))
                 {
+                    // a window shoved into the web: once it has stopped moving, go over what's left and think again
+                    if (MyWeb.Pushed > 40 && g.Time - MyWeb.PushedT > 1.5f)
+                    {
+                        M.Log("WINDOW: a window shoved into the web (" + (int)MyWeb.Pushed + "px of silk moved); checking the damage, replanning");
+                        MyWeb.Pushed = 0; MyWeb.Phase = 0; MyWeb.PhaseN = 0; MyWeb.NextGrowT = g.Time + 4;
+                        var look = new List<V2>(); foreach (var nd in MyWeb.Nodes) if (nd.Active && look.Count < 4 && M.Chance(0.05f)) look.Add(nd.P);
+                        if (look.Count == 0) look.Add(MyWeb.Hub.P);
+                        yield return Ponder(look, 1.5f);
+                        if (!sp.Interrupted && Usable(MyWeb)) yield return Inspect(MyWeb, 5);
+                        continue;
+                    }
                     string why = RenewReason(MyWeb);
                     if (why != null) { M.Log("WEB " + why); yield return TakeDown(MyWeb); continue; }
+                    // the web is never finished in its head: now and then it works on it some more
+                    if (WantsToTighten(MyWeb)) { State = "tighten"; yield return Inspect(MyWeb, 5); continue; }
+                    if (WantsToGrow(MyWeb)) { yield return GrowSession(MyWeb, MyWeb.Grows ? 10 + (int)(20 * g.Restless) : 1 + (int)(3 * g.Restless), MyWeb.Grows ? "extending the sheet" : "adding to the framework"); continue; }
                     yield return HubLife();
                     if (MyWeb != null) { yield return Outing(); if (MyWeb != null && !sp.Interrupted && M.Chance(0.15f + 0.5f * g.Restless)) yield return Outing(); }
                     continue;
@@ -1422,7 +1437,9 @@ namespace DeskSpider
                 // it looks around before committing: a cautious or hungry spider settles for the first decent spot,
                 // a bold, restless, well-fed one explores a good while and so knows of more (and bigger) places
                 // and the bigger the web it has in mind, the longer it looks
-                int patience = (int)Math.Round((1 + 5 * g.Restless * (0.4f + g.Bold)) * (1 + 1.5f * Math.Max(0, Math.Log(g.Project / 250f))) * (1 - g.Hunger));
+                int patience = (int)Math.Round((1 + 3 * g.Restless * (0.4f + g.Bold)) * (1 + 0.6f * Math.Max(0, Math.Log(g.Project / 250f))) * (1 - g.Hunger));
+                if (g.KnownLength > 6000) patience = patience / 2;           // it already knows the place: no need to go round it again
+                patience = Math.Min(patience, g.IsHouse ? 3 : 6);
                 if (wanders >= patience || (wanders >= 1 && M.Chance((g.Light > 0.7f ? 0.12f : 0.3f) * (1.2f - 0.6f * g.Curiosity))))
                 {
                     var w = g.FindSite(sp, wanders >= patience + 3);
@@ -1431,12 +1448,12 @@ namespace DeskSpider
                     {
                         var opts = new List<V2>(); var ns = new List<SiteNote>(g.SiteNotes); ns.Sort((x, y) => y.Score.CompareTo(x.Score));
                         foreach (var n in ns) { if (opts.Count >= 4) break; opts.Add(n.Hub); }
-                        yield return Ponder(opts, Math.Min(6, 1.5f + 0.8f * opts.Count) * (0.6f + 0.6f * g.Tidy));
+                        yield return Ponder(opts, Math.Min(3, 0.8f + 0.5f * opts.Count) * (0.6f + 0.6f * g.Tidy));
                         if (sp.Interrupted) continue;
                     }
                     // it holds out for something like what it had in mind, settling for less the longer it looks (or the hungrier it gets)
                     float need = Math.Max(0, 0.55f - 0.05f * Math.Max(0, wanders - patience) - 0.5f * g.Hunger);
-                    if (w != null && g.LastFit < need)
+                    if (w != null && g.LastFit < need && !g.IsHouse)
                     {
                         M.Log("SURVEY: the best it knows is a poor fit (" + (int)(g.LastFit * 100) + "%); keeps looking");
                         if (wanders > patience + 4) { g.ProjectTarget *= 0.85f; M.Log("PROJECT: lowering its sights to " + (int)g.ProjectTarget + "px"); }
@@ -1447,7 +1464,7 @@ namespace DeskSpider
                     if (wanders >= patience + 3) g.Explore(90);             // nothing it knows of will do: range further
                 }
                 if (wanders == 0) M.Log("SURVEY: looking around before building (patience " + patience + ", knows " + (int)g.KnownLength + "px of edges)");
-                if (g.Project > 500 && !g.Exploring) g.Explore(60);        // something big in mind: it ranges widely
+                if (g.Project > 500 && !g.Exploring && !g.IsHouse && wanders < patience) g.Explore(60);        // something big in mind: it ranges widely
                 wanders++;
                 yield return Wander();
             }
@@ -2249,7 +2266,7 @@ namespace DeskSpider
             var panelItem = new ToolStripMenuItem("Status panel (top right)") { Checked = ShowPanel, CheckOnClick = true };
             panelItem.CheckedChanged += delegate { SetStatusPanel(panelItem.Checked); };
             menu.Items.Add(panelItem);
-            var knowItem = new ToolStripMenuItem("Show what it knows") { Checked = ShowKnow, CheckOnClick = true };
+            knowItem = new ToolStripMenuItem("Show what it knows (spider's eye)") { Checked = ShowKnow, CheckOnClick = true };
             knowItem.CheckedChanged += delegate { ShowKnow = knowItem.Checked; };
             menu.Items.Add(knowItem);
             menu.Items.Add("Fly window...", null, delegate { if (flyPanel == null || flyPanel.IsDisposed) flyPanel = new FlyPanel(this); flyPanel.Show(); flyPanel.Activate(); });
@@ -2312,6 +2329,17 @@ namespace DeskSpider
             var pause = new ToolStripMenuItem("Pause");
             pause.Click += delegate { Paused = !Paused; pause.Checked = Paused; };
             menu.Items.Add(pause);
+            // the spider's own commands up top, under its name; everything about the whole simulation in a submenu
+            var mine = new HashSet<string> { "Build a web now", "Invite a mate", "Show thoughts", "Status panel (top right)", "Show what it knows (spider's eye)",
+                "Journal...", "Family...", "Save a photo of the web", "Spider size" };
+            var simMenu = new ToolStripMenuItem("Simulation settings");
+            var items = new List<ToolStripItem>(); foreach (ToolStripItem it in menu.Items) items.Add(it);
+            foreach (var it in items) if (!mine.Contains(it.Text)) { menu.Items.Remove(it); simMenu.DropDownItems.Add(it); }
+            var title = new ToolStripMenuItem(Name + " - " + SpeciesName(Species)) { Enabled = false };
+            menu.Items.Insert(0, title); menu.Items.Insert(1, new ToolStripSeparator());
+            menu.Opening += delegate { title.Text = Name + " - " + SpeciesName(Species); };
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(simMenu);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Quit", null, delegate { tray.Visible = false; SaveSelf(); Net.Stop(); if (!IsChild) Net.StopHub(); Application.Exit(); });
 
@@ -2414,7 +2442,7 @@ namespace DeskSpider
             UpdateFlies(dt);
             Sp.Update(dt);
             if (FlyStream > 0) { flyStreamAcc += dt * FlyStream / 60f; if (flyStreamAcc >= 1) { int n = (int)flyStreamAcc; flyStreamAcc -= n; ReleaseFlies(n); } }
-            Sp.UpdateShed(dt); UpdateHusks(dt); UpdateGrowth(dt); UpdateBrood(dt); UpdateMale(dt); UpdateWeatherMood(dt); UpdateDrips(dt); UpdateDrives(dt); UpdatePlaces(dt); UpdateReactions(dt); UpdateAnts(dt); UpdateGlance(dt); UpdateSurvey(dt); UpdateSilk(dt);
+            Sp.UpdateShed(dt); UpdateHusks(dt); UpdateGrowth(dt); UpdateBrood(dt); UpdateMale(dt); UpdateWeatherMood(dt); UpdateDrips(dt); UpdateDrives(dt); UpdatePlaces(dt); UpdateReactions(dt); UpdateAnts(dt); UpdateGlance(dt); UpdateSurvey(dt); UpdateSilk(dt); UpdateSag(dt);
             Br.Update(dt);
             NetUpdate(dt);
 #if !MAC
@@ -2511,7 +2539,9 @@ namespace DeskSpider
                 }
             }
             UpdateSkinDrag(dt);
-            bool hand = hoverSpider || hoverSpring != null || dragSpider || dragNode != null || pressSpring != null || hoverSkin != null || dragSkin != null;
+            bool overCard = PanelShown && cursor.X >= PanelRect.L && cursor.X < PanelRect.R && cursor.Y >= PanelRect.T && cursor.Y < PanelRect.B;
+            HoverEye = EyeShown && !dragSpider && dragNode == null && cursor.X >= EyeRect.L && cursor.X < EyeRect.R && cursor.Y >= EyeRect.T && cursor.Y < EyeRect.B;
+            bool hand = HoverEye || overCard || hoverSpider || hoverSpring != null || dragSpider || dragNode != null || pressSpring != null || hoverSkin != null || dragSkin != null;
 #if MAC
             if (hand != cursorHand) { cursorHand = hand; MacPlat.SetClickThrough(Form.Handle, !hand); }
 #else
@@ -2524,7 +2554,8 @@ namespace DeskSpider
         {
             if (e.Button == MouseButtons.Right)
             {
-                if (hoverSpider || hoverSpring != null) menu.Show(Cursor.Position);
+                bool onCard = PanelShown && cursor.X >= PanelRect.L && cursor.X < PanelRect.R && cursor.Y >= PanelRect.T && cursor.Y < PanelRect.B;
+                if ((hoverSpider || hoverSpring != null || onCard) && menu != null) menu.Show(Cursor.Position);
                 return;
             }
             if (e.Button != MouseButtons.Left) return;
@@ -2533,8 +2564,10 @@ namespace DeskSpider
         void OnMouseUp(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) EndDrag(); }
 #endif
 
+        ToolStripMenuItem knowItem;
         void LeftPress()
         {
+            if (HoverEye) { ShowKnow = !ShowKnow; if (knowItem != null) knowItem.Checked = ShowKnow; return; }
             if (hoverSpider)
             {
                 dragSpider = true; grabOff = Sp.Pos - cursor; Sp.GrabTarget = Sp.Pos; Sp.StartGrab(); Betrayed(0.2f, "picked up");
@@ -2632,6 +2665,42 @@ namespace DeskSpider
                     float corr = (L - s.Rest) / L / (wa + wb) * 0.9f;
                     s.A.P += d * (corr * wa); s.B.P -= d * (corr * wb);
                 }
+            WindowsPush();
+        }
+
+        // Windows are solid. One dragged into a web shoves the silk ahead of its edge: knots are pushed out (a few px
+        // a step, so the silk slides and stretches rather than teleporting), threads strain, and the overstretched
+        // ones snap in CheckBreaks. A maximised or full-screen window doesn't - the web is just behind it.
+        void WindowsPush()
+        {
+            if (World.Wins.Count == 0) return;
+            foreach (var w in Webs)
+            {
+                if (w.Dragline) continue;
+                float l = float.MaxValue, t = float.MaxValue, r = float.MinValue, bt = float.MinValue;
+                foreach (var n in w.Nodes) if (n.Active && !n.Pinned) { l = Math.Min(l, n.P.X); r = Math.Max(r, n.P.X); t = Math.Min(t, n.P.Y); bt = Math.Max(bt, n.P.Y); }
+                if (l > r) continue;
+                float pushed = 0;
+                foreach (var win in World.Wins)
+                {
+                    var R = win.R;
+                    if (R.R < l || R.L > r || R.B < t || R.T > bt) continue;
+                    if (win.Cls == "Shell_TrayWnd" || win.Cls == "Shell_SecondaryTrayWnd") continue;
+                    bool huge = false; foreach (var m in World.Mons) if ((R.R - R.L) * (float)(R.B - R.T) > 0.85f * (m.R - m.L) * (float)(m.B - m.T) && R.L <= m.L + 8 && R.T <= m.T + 8) huge = true;
+                    if (huge) continue;
+                    foreach (var n in w.Nodes)
+                    {
+                        if (!n.Active || n.Pinned || n.Held) continue;
+                        V2 q = n.P;
+                        if (q.X <= R.L + 1 || q.X >= R.R - 1 || q.Y <= R.T + 1 || q.Y >= R.B - 1) continue;
+                        float dl = q.X - R.L, dr = R.R - q.X, dt = q.Y - R.T, db = R.B - q.Y, m = Math.Min(Math.Min(dl, dr), Math.Min(dt, db));
+                        float step = Math.Min(m + 0.5f, 6);
+                        V2 mv = m == dl ? new V2(-step, 0) : m == dr ? new V2(step, 0) : m == dt ? new V2(0, -step) : new V2(0, step);
+                        n.P += mv; n.PP = n.P - mv * 0.3f; pushed += step;
+                    }
+                }
+                if (pushed > 0) { w.PushedT = Time; w.Pushed += pushed; }
+            }
         }
 
         public void CutStrand(Spring s) { Break(s); }

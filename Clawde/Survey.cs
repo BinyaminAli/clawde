@@ -209,7 +209,9 @@ namespace DeskSpider
 
         public Web FindSite(Spider sp, bool anywhere = false, bool omniscient = false)
         {
-            float target = Project;
+            // a house spider isn't looking for a space its web will fit: only a corner for the retreat, with room around
+            // it to grow into - the web is whatever it makes of the surroundings, over however long it lives there
+            float target = IsHouse ? Math.Min(Project, 150) : Project;
             var segs = new List<Seg>();
             foreach (var s in World.Segs) { var k = omniscient ? s : KnownPart(s); if (k != null) segs.Add(k); }
             var cands = new List<Cand>();
@@ -299,7 +301,14 @@ namespace DeskSpider
                 float stab = 1; foreach (var h in c.Vh) stab = Math.Min(stab, Stability(h));
                 float d = V2.Dist(sp.Pos, c.Hub);
                 c.Score *= (0.08f + fit * fit) * (0.15f + stab) * SiteFactor(c.Hub);   // it wants what it set out to build
-                if (IsHouse) c.Score *= DarkSpot(c.Hub);
+                if (IsHouse)
+                {
+                    c.Score *= DarkSpot(c.Hub);
+                    // room to grow: how much surface it knows of within reach of this corner, for lines to tie to
+                    float room = 0, R = Math.Max(200, Project);
+                    foreach (var sg in segs) { float lo = sg.A, hi = sg.B; V2 m = sg.At((lo + hi) / 2); if (V2.Dist(m, c.Hub) < R) room += sg.Len; }
+                    c.Score *= 0.4f + Math.Min(1.6f, room / (3 * R));
+                }
                 if (!anywhere) c.Score /= 1 + d / 900;
                 c.Why = c.Kind + ", " + (int)c.Size + "px (wanted " + (int)target + ")" + (stab < 0.5f ? ", shaky anchors" : stab > 0.9f ? ", solid anchors" : "")
                       + (fit > 0.7f ? ", good fit" : "") + (PlaceScore(c.Hub) > 1.1f ? ", good hunting here before" : PlaceScore(c.Hub) < 0.7f ? ", bad memories here" : "");
@@ -327,6 +336,7 @@ namespace DeskSpider
                 pick -= kv.Key.Score;
                 if (pick <= 0)
                 {
+                    kv.Value.Target = Project;
                     SiteWhy = kv.Key.Why; LastFit = (float)Math.Exp(-Math.Abs(Math.Log(kv.Key.Size / target)) * 1.1f);
                     foreach (var n in SiteNotes) if (n.Poly == kv.Key.Poly) n.Chosen = true;
                     M.Log("SITE chosen: " + SiteWhy + " at " + (int)kv.Key.Hub.X + "," + (int)kv.Key.Hub.Y);
@@ -437,6 +447,26 @@ namespace DeskSpider
                 for (int j = 0; j < i; j++) if (World.Wins[j].R.Contains(w.R.L + 8, w.R.T + 8)) hidden = true;
                 if (hidden) continue;
                 Text(w.R.L + 6, w.R.T + 6, "STABLE " + (int)(Stability(w.H) * 100) + "%", 2, ink);
+            }
+            // what it's thinking of adding to its web: proposed strands growing out of the silk it has
+            // bridges and supports bold, braces lighter, sheet fills faint; anchor points it would tie to ticked
+            for (int i = GrowProps.Count - 1; i >= 0; i--)
+            {
+                var p = GrowProps[i];
+                V2 a = p.From != null ? p.From.P : p.FromP, b = p.To != null ? p.To.P : p.ToP; int steps = Math.Max(2, (int)(V2.Dist(a, b) / 5));
+                int al = (int)(220 - 120 * i / (float)Math.Max(1, GrowProps.Count));
+                uint pc = p.Kind == "bridge" ? Canvas.Col(al, 120, 230, 140) : p.Kind == "support" ? Canvas.Col(al, 150, 220, 120)
+                    : p.Kind == "brace" ? Canvas.Col(al * 2 / 3, 120, 200, 230) : Canvas.Col(al / 2, 200, 200, 200);
+                if (p.Pairs != null)
+                {
+                    if (i > 6) continue;                                // only the likeliest weaves, or it's a blur
+                    uint wc = Canvas.Col(al / 2, 230, 180, 120);
+                    foreach (var q in p.Pairs) { V2 qa = q[0].P, qb = q[1].P; int st = Math.Max(2, (int)(V2.Dist(qa, qb) / 5)); for (int k = 0; k < st; k += 2) Cv.Line(V2.Lerp(qa, qb, k / (float)st), V2.Lerp(qa, qb, (k + 1) / (float)st), wc, nc); }
+                    continue;
+                }
+                for (int k = 0; k < steps; k += 2) Cv.Line(V2.Lerp(a, b, k / (float)steps), V2.Lerp(a, b, (k + 1) / (float)steps), pc, nc);
+                if (p.Kind == "support" || p.Kind == "bridge") { Cv.Line(b + new V2(-3, 0), b + new V2(3, 0), pc, nc); Cv.Line(b + new V2(0, -3), b + new V2(0, 3), pc, nc); }
+                if (p.Kind == "bridge") { Cv.Line(a + new V2(-3, 0), a + new V2(3, 0), pc, nc); Cv.Line(a + new V2(0, -3), a + new V2(0, 3), pc, nc); }
             }
             if (SiteWhy.Length > 0 && Br != null && Br.MyWeb != null && Br.MyWeb.Hub != null)
                 Text((int)Br.MyWeb.Hub.P.X + 14, (int)Br.MyWeb.Hub.P.Y - 30, SiteWhy.ToUpperInvariant(), 2, ink);

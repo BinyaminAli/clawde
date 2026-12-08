@@ -21,6 +21,7 @@ namespace DeskSpider
 
         static readonly uint cBarHp = Canvas.Col(255, 214, 96, 84), cBarSt = Canvas.Col(255, 120, 175, 225);
         readonly List<RC> panelCover = new List<RC>();
+        public RC EyeRect, PanelRect; public bool EyeShown, HoverEye, PanelShown;          // the spider's-eye toggle on the card: see what it's thinking
         int panelSlotT; int panelSlot;
 
         // a pixel of the panel, unless a window is over that spot
@@ -44,6 +45,7 @@ namespace DeskSpider
 
         void DrawPanel()
         {
+            EyeShown = false; PanelShown = false;
             if (!ShowPanel || Sp == null || World.Mons.Count == 0) return;
             RC mon = World.Mons[0]; foreach (var m in World.Mons) if (m.L == 0 && m.T == 0) mon = m;
 
@@ -63,26 +65,30 @@ namespace DeskSpider
             if (TopDrive != null && DriveWords(TopDrive) != null) mood = DriveWords(TopDrive);
             else if (WeatherMood != null) mood = "FEELS " + WeatherMood.ToUpperInvariant();
             if (mood.Length > 0) rows.Add(new Row { Text = mood, Bar = -1 });
-            rows.Add(new Row { Text = "HEALTH", Bar = Health / 100f, Col = Health < 35 ? cBarLow : cBarHp });
-            rows.Add(new Row { Text = "STAMINA", Bar = Stamina / 100f, Col = cBarSt });
-            rows.Add(new Row { Text = "FOOD", Bar = Energy / 100f, Col = Energy < 30 ? cBarLow : cBarFood });
-            if (Silk >= 0) rows.Add(new Row { Text = "SILK", Bar = Silk / SilkCap, Col = Silk < SilkCap * 0.15f ? cBarLow : cBarWeb });
+            // the gauges, short-labelled, two to a line
+            var cells = new List<Row>();
+            cells.Add(new Row { Text = "HP", Bar = Health / 100f, Col = Health < 35 ? cBarLow : cBarHp });
+            cells.Add(new Row { Text = "STA", Bar = Stamina / 100f, Col = cBarSt });
+            cells.Add(new Row { Text = "FOOD", Bar = Energy / 100f, Col = Energy < 30 ? cBarLow : cBarFood });
+            if (Silk >= 0) cells.Add(new Row { Text = "SILK", Bar = Silk / SilkCap, Col = Silk < SilkCap * 0.15f ? cBarLow : cBarWeb });
+            if (Br != null && Br.MyWeb != null && Br.MyWeb.Complete) cells.Add(new Row { Text = "WEB", Bar = 1 - Br.MyWeb.Wear, Col = Br.MyWeb.Wear > 0.6f ? cBarLow : cBarWeb });
+            if (Stage < AdultStage) cells.Add(new Row { Text = "GRO" + Stage, Bar = Math.Min(1, Growth), Col = cBarGrow });
+            if (SacsLeft > 0) cells.Add(new Row { Text = "EGG", Bar = Math.Min(1, Gravid), Col = cBarEggs });
+            cells.Add(new Row { Text = "TRU", Bar = Trust, Col = cBarTrust });
             if (ShowKnow && SiteWhy.Length > 0) rows.Add(new Row { Text = SiteWhy.ToUpperInvariant(), Bar = -1 });
-            if (Stage < AdultStage) rows.Add(new Row { Text = "GROW " + Stage + "/5", Bar = Math.Min(1, Growth), Col = cBarGrow });
-            if (SacsLeft > 0) rows.Add(new Row { Text = "EGGS", Bar = Math.Min(1, Gravid), Col = cBarEggs });
-            if (Br != null && Br.MyWeb != null && Br.MyWeb.Complete) rows.Add(new Row { Text = "WEB", Bar = 1 - Br.MyWeb.Wear, Col = Br.MyWeb.Wear > 0.6f ? cBarLow : cBarWeb });
-            rows.Add(new Row { Text = "TRUST", Bar = Trust, Col = cBarTrust });
 
-            const int P = 2, W = 176, barW = 84, lineH = 5 * P, gap = 3 * P, pad = 5 * P;
-            int h = pad + 7 * P + gap + 5 * P + gap * 2;                      // name, species
-            foreach (var r in rows) h += (r.Under && r.Bar >= 0 ? lineH + gap + 3 * P : lineH) + gap;
-            h += pad - gap;
-            int bx = mon.R - W - 20, by = mon.T + 20 + panelSlot * (h + 12);
+            const int P = 2, W = 156, lineH = 5 * P, gap = 2 * P, pad = 4 * P;
+            int cellRows = (cells.Count + 1) / 2;
+            int h = pad + 5 * P + gap * 2;                                     // name line
+            foreach (var r in rows) h += (r.Under && r.Bar >= 0 ? lineH + gap + 2 * P : lineH) + gap;
+            h += cellRows * (lineH + gap) + pad - gap;
+            int bx = mon.R - W - 20, by = mon.T + 20 + panelSlot * (h + 10);
             if (Debug) { var f = Path.Combine(Plat.DataDir, "panelxy.flag"); if (File.Exists(f)) try { var xy = File.ReadAllText(f).Split(' '); bx = int.Parse(xy[0]); by = int.Parse(xy[1]); } catch { } }
             bx -= bx % P; by -= by % P;
+            PanelRect = new RC { L = bx, T = by, R = bx + W, B = by + h }; PanelShown = true;
 
             panelCover.Clear();
-            var me = new RC { L = bx, T = by, R = bx + W, B = by + h };
+            var me = PanelRect;
             foreach (var w in World.Wins)
                 if (w.R.R > me.L && w.R.L < me.R && w.R.B > me.T && w.R.T < me.B) panelCover.Add(w.R);
 
@@ -90,30 +96,52 @@ namespace DeskSpider
                  accent = Canvas.Col(255, Rgb[0], Rgb[1], Rgb[2]), soft = Canvas.Col(255, 130, 112, 98);
             PBlock(bx + P, by, W - 2 * P, h, ink); PBlock(bx, by + P, W, h - 2 * P, ink);
             PBlock(bx + 2 * P, by + P, W - 4 * P, h - 2 * P, paper); PBlock(bx + P, by + 2 * P, W - 2 * P, h - 4 * P, paper);
-            PBlock(bx + 2 * P, by + P, W - 4 * P, 2 * P, accent);                // a stripe of the spider's colour
+            PBlock(bx + 2 * P, by + P, W - 4 * P, P, accent);                    // a stripe of the spider's colour
 
-            int x = bx + pad, y = by + pad + P, iw = W - 2 * pad;
-            // the name, a size up
-            PText(x, y, Name, P + 1, ink); y += 5 * (P + 1) + gap;
-            string sp = SpeciesName(Species) + (Stage < AdultStage ? "" : " - ADULT") + (Season.Length > 0 ? " - " + Season : "");
-            if (TextW(sp, P) > iw) sp = SpeciesName(Species);
-            PText(x, y, sp, P, soft); y += 5 * P + gap * 2;
+            int x = bx + pad, y = by + pad, iw = W - 2 * pad;
+            // the spider's-eye button, top right of the card: four eyes, lit when the thinking view is on
+            {
+                int ex = bx + W - pad - 11 * P, ey = y;
+                EyeRect = new RC { L = ex - 2 * P, T = ey - 2 * P, R = ex + 13 * P, B = ey + 9 * P }; EyeShown = true;
+                foreach (var r in panelCover) if (ex >= r.L && ex < r.R && ey >= r.T && ey < r.B) EyeShown = false;
+                uint lit = ShowKnow ? Canvas.Col(255, 120, 230, 140) : Canvas.Col(255, 150, 140, 130), rim = HoverEye ? accent : ink;
+                PBlock(ex - P, ey - P, 13 * P, 8 * P, rim); PBlock(ex, ey, 11 * P, 6 * P, Canvas.Col(255, 40, 30, 26));
+                PBlock(ex + P, ey + 2 * P, 3 * P, 3 * P, lit); PBlock(ex + 7 * P, ey + 2 * P, 3 * P, 3 * P, lit);          // the big pair
+                PBlock(ex + 4 * P + P / 2, ey + P, P + 1, P + 1, lit); PBlock(ex + 5 * P + P / 2, ey + P, P + 1, P + 1, lit); // the small ones
+                if (ShowKnow) { PBlock(ex + 2 * P, ey + 3 * P, P, P, Canvas.Col(255, 255, 255, 255)); PBlock(ex + 8 * P, ey + 3 * P, P, P, Canvas.Col(255, 255, 255, 255)); }
+                else PBlock(ex + P, ey + 3 * P, 9 * P, P, Canvas.Col(255, 40, 30, 26));                                    // eyes shut
+            }
+            // name and kind on one line
+            PText(x, y, Name, P, ink);
+            int nx = x + TextW(Name, P) + 2 * P, room = iw - 14 * P - (nx - x);
+            string sp = SpeciesName(Species) + (Stage < AdultStage ? "" : " ADULT");
+            while (sp.Length > 1 && TextW(sp, P) > room) sp = sp.Substring(0, sp.Length - 1);
+            if (room > 4 * P) PText(nx, y, sp, P, soft);
+            y += 5 * P + gap * 2;
             foreach (var r in rows)
             {
-                string t = r.Text; while (t.Length > 1 && TextW(t, P) > (r.Under || r.Bar < 0 ? iw : iw - barW - 2 * P)) t = t.Substring(0, t.Length - 1);
-                PText(x, y, t, P, ink);
-                if (r.Bar >= 0)
+                string t = r.Text; while (t.Length > 1 && TextW(t, P) > iw) t = t.Substring(0, t.Length - 1);
+                PText(x, y, t, P, r.Under ? ink : soft);
+                if (r.Under && r.Bar >= 0)
                 {
-                    int bxx, byy, ww;
-                    if (r.Under) { bxx = x; byy = y + lineH + gap; ww = iw; } else { bxx = x + iw - barW; byy = y + P; ww = barW; }
-                    PBlock(bxx, byy, ww, 3 * P, ink);
-                    PBlock(bxx + 1, byy + 1, ww - 2, 3 * P - 2, trough);
-                    int fw = (int)((ww - 2) * Math.Max(0, Math.Min(1, r.Bar)));
-                    if (fw > 0) PBlock(bxx + 1, byy + 1, fw, 3 * P - 2, r.Col);
-                    y += r.Under ? lineH + gap + 3 * P : lineH;
+                    int byy = y + lineH + gap;
+                    PBlock(x, byy, iw, 2 * P, trough);
+                    int fw = (int)(iw * Math.Max(0, Math.Min(1, r.Bar))); if (fw > 0) PBlock(x, byy, fw, 2 * P, r.Col);
+                    y += lineH + gap + 2 * P;
                 }
                 else y += lineH;
                 y += gap;
+            }
+            int cw = (iw - 3 * P) / 2;
+            for (int k = 0; k < cells.Count; k++)
+            {
+                var r = cells[k]; int cx = x + (k % 2) * (cw + 3 * P), cy = y + (k / 2) * (lineH + gap);
+                PText(cx, cy, r.Text, P, ink);
+                int lx = cx + 17 * P, bw = cw - 17 * P;
+                PBlock(lx, cy + P, bw, 3 * P, ink);
+                PBlock(lx + 1, cy + P + 1, bw - 2, 3 * P - 2, trough);
+                int fw = (int)((bw - 2) * Math.Max(0, Math.Min(1, r.Bar)));
+                if (fw > 0) PBlock(lx + 1, cy + P + 1, fw, 3 * P - 2, r.Col);
             }
         }
     }

@@ -530,6 +530,17 @@ namespace DeskSpider
             float since = w.Idle;
             float patience = (360 + 90 * Math.Min(6, w.Catches)) * (0.5f + 0.5f * g.Energy / 100f);   // productive sites earn patience; hunger erodes it
             if (since > patience && g.Energy < 85) { g.AvoidSite(w.Hub.P, 1800); return "nothing caught here for " + (int)(since / 60) + " min, moving on"; }
+            // a grown sheet is a lifetime's work: it is mended, tightened and added to, never replaced wholesale
+            if (w.Grows)
+            {
+                if (Displaced(w) > 0.6f) return "the sheet is wrecked beyond mending, starting again";
+                if (w.Age > w.Tenure * 4 * (1.5f - g.Restless) && g.Energy > 35 && w.Catches < 3)
+                {
+                    g.AvoidSite(w.Hub.P, 5400); g.Explore(600);
+                    return "this sheet has caught too little in " + (int)(w.Age / 60) + " min, off to find somewhere better";
+                }
+                return null;
+            }
             if (Displaced(w) > 0.25f) return "web is wrecked, taking it down to rebuild";
             if (w.Age > w.Tenure * (1.5f - g.Restless) && g.Energy > 35)
             {

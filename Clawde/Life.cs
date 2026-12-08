@@ -203,6 +203,21 @@ namespace DeskSpider
         float exploreUntil = -1;
         public void AvoidSite(V2 p, float secs) { var a = new Avoid(); a.P = p; a.Until = Time + secs; avoids.Add(a); avoids.RemoveAll(x => x.Until < Time); }
         public void Explore(float secs) { exploreUntil = Time + secs; }
+        // the home range: centred on where it has lived, drifting toward each new web, wider for a spider that wanders
+        V2 homeC; float homeR;
+        public void SetHome(V2 p)
+        {
+            if (homeR <= 0) { homeC = p; homeR = 450 + 500 * Restless; return; }
+            float d = V2.Dist(p, homeC);
+            homeC = V2.Lerp(homeC, p, d > homeR ? 0.6f : 0.3f);
+            if (d > homeR) M.Log("HOME: its range moves with it (" + (int)d + "px from the old centre)");
+        }
+        public void HomeSave(Dictionary<string, object> d) { if (homeR > 0) d["home"] = new object[] { Math.Round(homeC.X), Math.Round(homeC.Y), Math.Round(homeR) }; }
+        public void HomeLoad(Dictionary<string, object> d)
+        {
+            var a = J.A(J.Get(d, "home")); if (a == null || a.Length < 3) return;
+            homeC = new V2((float)J.Num(a[0], 0), (float)J.Num(a[1], 0)); homeR = (float)J.Num(a[2], 0);
+        }
         public bool Exploring { get { return Time < exploreUntil; } }
 
         // An abandoned web isn't magicked away: it hangs there, collecting dust and tearing bit by bit.
@@ -232,18 +247,23 @@ namespace DeskSpider
             if (Time < exploreUntil) { float d = V2.Dist(Sp.Pos, hub); f *= (1 + d / 900) * (1 + d / 900); }
             // prefer flight paths: places where flying prey has been seen recently
             int n = 0; foreach (var p in preyMap) if (V2.Dist(p.P, hub) < 250) n++;
+            // its home range: once it has one, it settles within it unless it's set on moving away
+            if (homeR > 0 && Time >= exploreUntil) { float dh = V2.Dist(hub, homeC); f *= dh < homeR ? 1.25f : Math.Max(0.45f, 1 - (dh - homeR) / 1500f); }
             return f * (1 + Math.Min(1.5f, n * 0.12f)) * PlaceScore(hub);   // and what it remembers of the place
         }
 
         // ---------------- prey map: where flying insects have been seen (only what the spider actually sensed)
-        class Sighting { public V2 P; public float T; }
+        class Sighting { public V2 P; public float T; public bool Miss; }     // Miss: it flew past its own web, uncaught
         List<Sighting> preyMap = new List<Sighting>();
         float preyNoteT;
         void NotePrey(float dt)
         {
             preyNoteT -= dt; if (preyNoteT > 0) return; preyNoteT = 2;
+            var mw = Br != null ? Br.MyWeb : null; float mr = mw != null && mw.Hub != null ? mw.Extent() + 150 : 0;
+            Action<V2> see = p => { var s = new Sighting(); s.P = p; s.T = Time; s.Miss = mr > 0 && V2.Dist(p, mw.Hub.P) < mr; preyMap.Add(s); };
             foreach (var pf in SeenFlies.Values)
-                if (pf.State == "free" && Time - pf.T < 1) { var s = new Sighting(); s.P = pf.Pos; s.T = Time; preyMap.Add(s); }
+                if (pf.State == "free" && Time - pf.T < 1) see(pf.Pos);
+            if (!Online) foreach (var f in Flies) if (!f.Dead && f.Sp == null && !f.Carried && V2.Dist(f.P, Sp.Pos) < SightRange * 1.5f) see(f.P);
             preyMap.RemoveAll(x => Time - x.T > 1800);
             if (preyMap.Count > 300) preyMap.RemoveRange(0, preyMap.Count - 300);
         }
@@ -279,7 +299,8 @@ namespace DeskSpider
         void Feel(float dt)
         {
             var w = MyWeb;
-            falseAlarms = Math.Max(0, falseAlarms - dt / 150f);   // fooled too often, it stops taking the bait for a while
+            falseAlarms = Math.Max(0, falseAlarms - dt / 150f);
+            PluckFood = Math.Max(0, PluckFood - dt / 1800f);       // an association that isn't kept up fades   // fooled too often, it stops taking the bait for a while
             if (w == null || !w.Complete || g.MouseBusy || Prio >= 2 || BuildingWeb != null || !calmStates.Contains(State)) { buzz = Math.Max(0, buzz - dt); return; }
             V2 c = g.CursorPos; float speed = g.CursorVel.Len;
             Spring hit = null; float hs = 0, best = 7;
@@ -300,10 +321,24 @@ namespace DeskSpider
         }
 
         // the user plucked a thread: to a spider that is exactly what a struggling insect feels like
+        public float PluckFood; float lastPluckT = -99;
+        // Something got caught in its web: if you'd plucked it just before, it links the two. Plucks that keep being
+        // followed by food stop being false alarms - it comes running instead of learning to ignore you.
+        public void NoteCatch()
+        {
+            if (g.Time - lastPluckT > 25) return;
+            lastPluckT = -99; float was = PluckFood;
+            PluckFood = Math.Min(5, PluckFood + 1); falseAlarms = Math.Max(0, falseAlarms - 1.5f);
+            if (was < 1.5f && PluckFood >= 1.5f) M.Log("LEARN: a pluck, then food - it has started to come when you pluck the web");
+            else M.Log("LEARN: a pluck, then food (" + PluckFood.ToString("0.0") + ")");
+        }
         public void Plucked(Spring s, float st)
         {
-            if (s == null || s.W != MyWeb || Prio >= 2 || !calmStates.Contains(State) || g.Time < investigateCd) return;
-            if (falseAlarms > 2.5f) { sp.HasFocus = true; sp.Focus = V2.Lerp(s.A.P, s.B.P, st); M.Log("felt the pluck but has learned it is nothing"); return; }
+            if (s == null || s.W != MyWeb || Prio >= 2 || !calmStates.Contains(State)) return;
+            lastPluckT = g.Time;
+            if (g.Time < investigateCd && PluckFood < 1.5f) return;
+            if (PluckFood >= 1.5f) M.Log("felt the pluck - last time that meant food");
+            else if (falseAlarms > 2.5f) { sp.HasFocus = true; sp.Focus = V2.Lerp(s.A.P, s.B.P, st); M.Log("felt the pluck but has learned it is nothing"); return; }
             investigateCd = g.Time + 4 + 6 * falseAlarms;
             Cleanup(); stack.Clear(); waiting = false;
             stack.Push(Wrap(Investigate(s, st), 1, "curious"));
@@ -336,8 +371,8 @@ namespace DeskSpider
             sp.HasFocus = true; sp.Focus = p;
             yield return Wait(M.R(0.4f, 1.2f));
             investigateEndT = g.Time;
-            if (V2.Dist(g.CursorPos, sp.Pos) < 30 + 12 * sp.S) { sp.LungeT = 0.25f; falseAlarms += 1; M.Log("lunged at the buzz, nothing to bite"); yield return Wait(0.6f); }
-            else { falseAlarms += 0.5f; M.Log("nothing there"); }
+            if (V2.Dist(g.CursorPos, sp.Pos) < 30 + 12 * sp.S) { sp.LungeT = 0.25f; falseAlarms += 1 / (1 + PluckFood); M.Log("lunged at the buzz, nothing to bite"); yield return Wait(0.6f); }
+            else { falseAlarms += 0.5f / (1 + PluckFood); M.Log("nothing there"); }
             sp.HasFocus = false;
             yield return Wait(M.R(0.5f, 1.5f));
         }

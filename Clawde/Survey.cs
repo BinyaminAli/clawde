@@ -540,7 +540,7 @@ namespace DeskSpider
         // ---------------- saved with the spider
         void SurveySave(Dictionary<string, object> d)
         {
-            d["silk"] = Math.Round(Silk); d["aspire"] = Math.Round(Aspire, 3);
+            d["silk"] = Math.Round(Silk); d["aspire"] = Math.Round(Aspire, 3); HomeSave(d); if (Br != null) d["pluckfood"] = Math.Round(Br.PluckFood, 2);
             var ws = new Dictionary<string, object>();
             foreach (var kv in winStats) if (kv.Value.Obs > 0.02f) ws[kv.Key] = new object[] { Math.Round(kv.Value.Obs, 3), Math.Round(kv.Value.Moves, 1), Math.Round(kv.Value.Gone, 1) };
             d["windows"] = ws;
@@ -549,7 +549,7 @@ namespace DeskSpider
         }
         void SurveyLoad(Dictionary<string, object> d)
         {
-            Silk = (float)J.D(d, "silk", -1); Aspire = (float)J.D(d, "aspire", 1);
+            Silk = (float)J.D(d, "silk", -1); Aspire = (float)J.D(d, "aspire", 1); HomeLoad(d); if (Br != null) Br.PluckFood = (float)J.D(d, "pluckfood", 0);
             object ko; if (d.TryGetValue("sitekinds", out ko) && ko is Dictionary<string, object>)
                 foreach (var kv in (Dictionary<string, object>)ko)
                 {

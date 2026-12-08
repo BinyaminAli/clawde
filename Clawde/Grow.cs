@@ -108,7 +108,7 @@ namespace DeskSpider
             foreach (var p in preyMap)
             {
                 V2 ab = b - a; float t = M.Clamp(V2.Dot(p.P - a, ab) / Math.Max(1, V2.Dot(ab, ab)), 0, 1);
-                if (V2.Dist(p.P, a + ab * t) < r) n++;
+                if (V2.Dist(p.P, a + ab * t) < r) n += p.Miss ? 2 : 1;   // prey slipping past the web counts double
             }
             return n;
         }
@@ -410,10 +410,99 @@ namespace DeskSpider
                 if (ok && laid % 10 == 0) { yield return Inspect(w, 3); if (sp.Interrupted) break; }
             }
             if (!sp.Interrupted && laid > 0) yield return Inspect(w, 4);
+            if (sheet && !sp.Interrupted && w.GrownN > 60 && M.Chance(0.5f)) yield return Prune(w, 6);
+            if (sheet && !sp.Interrupted && laid > 0 && w.Retreat2 == null && w.Extent() > 300 && g.Silk > g.SilkCap * 0.35f) yield return SecondRetreat(w);
             if (w.Grows) Settle(w);
             M.Log("GROW: laid " + laid + " strand" + (laid == 1 ? "" : "s") + "; web now " + (int)w.Extent() + "px");
             w.NextGrowT = g.Time + M.R(40, 140) * (1.6f - g.Restless);
             State = was;
+        }
+
+        // Pruning: sheet threads that have been up a long time and never held anything, in a part of the sheet where
+        // nothing's been caught either, are taken up and eaten - the silk goes back into the glands for somewhere
+        // that pays. Only where taking one out leaves both its knots still held by others.
+        IEnumerator Prune(Web w, int max)
+        {
+            var hot = new List<V2>();
+            foreach (var s in w.Springs) if (s.Active && s.Hits > 0) hot.Add((s.A.P + s.B.P) * 0.5f);
+            var cands = new List<Spring>();
+            foreach (var s in w.Springs)
+            {
+                if (!s.Active || s.Kind != 2 || s.Hits > 0 || Game.Now - s.Born < 1800) continue;
+                if (s.A.Deg < 3 || s.B.Deg < 3 || w.Tube.Contains(s.A) || w.Tube.Contains(s.B) || s.A == w.Retreat2 || s.B == w.Retreat2) continue;
+                V2 m = (s.A.P + s.B.P) * 0.5f; bool near = false;
+                foreach (var h in hot) if (V2.Dist(h, m) < 70) { near = true; break; }
+                if (!near) cands.Add(s);
+            }
+            if (cands.Count < 3) yield break;
+            cands.Sort((x, y) => x.Born.CompareTo(y.Born));                   // the oldest first
+            State = "prune"; int n = 0;
+            M.Log("PRUNE: " + cands.Count + " threads have never caught anything; taking some up");
+            foreach (var s in cands)
+            {
+                if (n >= max || sp.Interrupted) break;
+                if (!s.Active || s.A.Deg < 3 || s.B.Deg < 3) continue;
+                yield return GoNode(s.A, 70);
+                if (sp.Interrupted || !goOk) break;
+                sp.Wiggle = true; yield return Wait(0.3f); sp.Wiggle = false;
+                g.EatSilk(s); n++;
+            }
+            if (n > 0) M.Log("PRUNE: ate " + n + " idle threads (silk " + (int)g.Silk + ")");
+        }
+
+        // A second retreat: on a big sheet, a small tube of silk at a well-tied anchor out on the far side, where it can
+        // wait closer to prey that lands far from the first retreat.
+        IEnumerator SecondRetreat(Web w)
+        {
+            float ext = w.Extent(); Node best = null; float bs = 0;
+            foreach (var n in w.Nodes)
+            {
+                if (!n.Pinned || !n.Active || n.Deg < 1) continue;
+                float d = V2.Dist(n.P, w.Hub.P); if (d < ext * 0.55f) continue;
+                int around = 0; foreach (var m in w.Nodes) if (m.Active && !m.Pinned && V2.Dist(m.P, n.P) < 70) around++;
+                float sc = around * (0.5f + d / ext);
+                if (sc > bs) { bs = sc; best = n; }
+            }
+            if (best == null || bs < 6) yield break;
+            // the tube points from the anchor into the sheet
+            V2 into = new V2(0, 0); int k = 0;
+            foreach (var m in w.Nodes) if (m.Active && !m.Pinned && V2.Dist(m.P, best.P) < 70) { into += m.P - best.P; k++; }
+            if (k == 0) yield break;
+            into = into.Norm(); V2 side = new V2(-into.Y, into.X);
+            State = "retreat2";
+            M.Log("RETREAT: spinning a second retreat out on the far side of the sheet");
+            yield return GoNode(best, 75);
+            if (sp.Interrupted || !goOk) yield break;
+            var ring = new List<Node>();
+            for (int r = 0; r < 2; r++)
+            {
+                float dd = 10 + 12 * r, hw = 5 + 3 * r;
+                ring.Add(w.AddNode(best.P + into * dd + side * hw)); ring.Add(w.AddNode(best.P + into * dd - side * hw));
+            }
+            var c = w.AddNode(best.P + into * 16);
+            var tie = new List<Spring>();
+            tie.Add(w.AddSpring(best, ring[0], 1)); tie.Add(w.AddSpring(best, ring[1], 1));
+            tie.Add(w.AddSpring(ring[0], ring[1], 2)); tie.Add(w.AddSpring(ring[2], ring[3], 2));
+            tie.Add(w.AddSpring(ring[0], ring[2], 1)); tie.Add(w.AddSpring(ring[1], ring[3], 1));
+            tie.Add(w.AddSpring(ring[0], ring[3], 2)); tie.Add(w.AddSpring(ring[1], ring[2], 2));
+            for (int q = 0; q < 4; q++) tie.Add(w.AddSpring(c, ring[q], 2));
+            // and the mouth tied into the sheet round it, to the nearest knots that are themselves held
+            foreach (var r in new[] { ring[2], ring[3] })
+            {
+                var near = new List<Node>();
+                foreach (var m in w.Nodes) if (m.Active && m.Deg >= 2 && !ring.Contains(m) && m != c && m != best && V2.Dist(m.P, r.P) < 60) near.Add(m);
+                near.Sort((x, y) => V2.Dist(x.P, r.P).CompareTo(V2.Dist(y.P, r.P)));
+                for (int q = 0; q < Math.Min(2, near.Count); q++) tie.Add(w.AddSpring(r, near[q], 1));
+            }
+            foreach (var s in tie)
+            {
+                if (sp.Interrupted) break;
+                w.Activate(s, 0.96f); w.Link(s.A, s.B); if (w.Grows) w.SheetS.Add(s);
+                if (!s.A.Pinned) { s.A.Home = s.A.P; s.A.HasHome = true; w.SheetSet.Add(s.A); }
+                if (!s.B.Pinned) { s.B.Home = s.B.P; s.B.HasHome = true; w.SheetSet.Add(s.B); }
+                sp.Wiggle = true; yield return Wait(0.25f); sp.Wiggle = false;
+            }
+            if (c.Active && c.Deg >= 2) { w.Retreat2 = c; M.Log("RETREAT: second retreat done"); }
         }
 
         // lay one proposed strand, physically: walk to where it starts, pay the line out on the way to where it ends,

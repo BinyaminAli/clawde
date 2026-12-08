@@ -48,6 +48,7 @@ namespace DeskSpider
                     { "verts", w.Verts == null ? new List<int>() : ids(w.Verts) },
                     { "target", Math.Round(w.Target) }, { "growr", Math.Round(w.GrowR) }, { "phase", w.Phase }, { "struct", w.Struct },
                     { "grown", w.GrownN }, { "kind", w.SiteKind ?? "" }, { "catches", w.Catches }, { "age", Math.Round(w.Age) }, { "wear", Math.Round(w.Wear, 3) } };
+                int r2; if (w.Retreat2 != null && idx.TryGetValue(w.Retreat2, out r2)) d["r2"] = r2;
                 File.WriteAllText(WebPath, J.Str(d));
             }
             catch (Exception ex) { M.Log("WEB save failed: " + ex.Message); }
@@ -95,6 +96,7 @@ namespace DeskSpider
             for (int i = 0; i < w.Verts.Count; i++) { w.SurfEdge[i] = true; w.Frame[i] = new List<Spring>(); }
             w.Target = (float)J.D(d, "target", 200); w.GrowR = (float)J.D(d, "growr", 0); w.Phase = J.I(d, "phase", 0); w.Struct = J.I(d, "struct", 0);
             w.GrownN = J.I(d, "grown", 0); w.SiteKind = J.S(d, "kind"); w.Catches = J.I(d, "catches", 0); w.Age = (float)J.D(d, "age", 0); w.Wear = (float)J.D(d, "wear", 0);
+            int ri = J.I(d, "r2", -1); if (ri >= 0 && ri < nodes.Length) w.Retreat2 = nodes[ri];
             w.Complete = true; w.BuiltT = Time; w.OnLay = ChargeSilk;
             if (w.Hub != null && w.GrowR > w.Extent() + 200) { w.GrowR = Math.Max(110, w.Extent() + 70); w.Phase = 0; }   // windows may have moved on
             AddWeb(w);

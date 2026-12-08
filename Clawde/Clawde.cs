@@ -319,7 +319,7 @@ namespace DeskSpider
         public bool Held; public V2 HoldP; public bool Active; public Web W; public int Deg; public float U;
         public V2 Home; public bool HasHome; public float RestoredT = -999;   // where the node sat in the finished web
     }
-    class Spring { public Node A, B; public float Rest; public int Kind; public bool Active, Broken, Repaired; public Web W; public int Id = -1; public float Wet, Born = -1e6f; }
+    class Spring { public Node A, B; public float Rest; public int Kind; public bool Active, Broken, Repaired; public Web W; public int Id = -1; public float Wet, Born = -1e6f; public int Hits; }
     // Kind: 0 frame, 1 radial, 2 capture spiral, 3 dragline
 
     partial class Web
@@ -330,6 +330,8 @@ namespace DeskSpider
         public List<Spring> Springs = new List<Spring>();
         public Node Hub; public bool Complete, Damaged, Building, Dragline; public float Age, Life = -1;
         public List<Seg> Floors = new List<Seg>();               // the solid surfaces it's tied to: its silk can lie on them, not pass through
+        public Node Retreat2;                                    // a second retreat out on a big sheet
+        public float BL, BT, BR, BB;                             // where it is, roughly (refreshed twice a second)
         public bool Asleep; public float StillT;                 // a web at rest isn't simulated until something disturbs it
         public float BuiltT = -1, LastCatchT = -1, DecayT, Idle; public List<V2> Deco; public int DecoN; public int Catches; public bool Abandoned; public float Tenure = M.R(900, 2400);
         public string NetId; public int NextSid;
@@ -1320,7 +1322,7 @@ namespace DeskSpider
 
         public bool Usable(Web w)
         {
-            return w != null && w.Hub != null && w.Hub.Active && w.Hub.Deg >= 3 && g.Webs.Contains(w) && g.Anchored(w.Hub);
+            return w != null && w.Hub != null && w.Hub.Active && w.Hub.Deg >= (w.Grows ? 2 : 3) && g.Webs.Contains(w) && g.Anchored(w.Hub);   // a sheet's retreat is held by its tube, not spokes
         }
 
         void Abort(Web w)
@@ -1347,10 +1349,12 @@ namespace DeskSpider
                 if (g.DisplacedT > seenDisplacedT)
                 {
                     seenDisplacedT = g.DisplacedT;
+                    // only truly lost if it can't find its way back along the surfaces and threads it's on
                     if (MyWeb != null && MyWeb.Hub != null && V2.Dist(sp.Pos, MyWeb.Hub.P) > 420)
                     {
-                    M.Log("LOST: ended up far from its web with no thread leading back; starting over here");
-                    g.Abandon(MyWeb); MyWeb = null; wanders = 0;
+                        if (V2.Dist(sp.Pos, MyWeb.Hub.P) < 1400 && g.Plan(sp, MyWeb.Hub, IntPtr.Zero, 0, new V2(0, 0)) != null)
+                            M.Log("HOME: a long way from its web, but it can find its way back");
+                        else { M.Log("LOST: ended up far from its web with no way back; starting over here"); g.Abandon(MyWeb); MyWeb = null; wanders = 0; }
                     }
                 }
                 if (ForceBuild)
@@ -1393,6 +1397,7 @@ namespace DeskSpider
                 if (MyWeb != null && !MyWeb.Complete && MyWeb.Resume && Usable(MyWeb)) { yield return Build(MyWeb); continue; }
                 if (MyWeb != null && Usable(MyWeb))
                 {
+                    if (homeFor != MyWeb) { homeFor = MyWeb; g.SetHome(MyWeb.Hub.P); }       // it lives here now: its range centres on it
                     string why = RenewReason(MyWeb);
                     if (why != null) { M.Log("WEB " + why); yield return TakeDown(MyWeb); continue; }
                     // the web is never finished in its head: now and then it works on it some more
@@ -1416,11 +1421,11 @@ namespace DeskSpider
                 }
                 if ((g.Chill > 0.7f || g.Windy) && weatherWaits < 6 && !g.IsCobweb)
                 {
-                    // too cold or too blustery to spin: tuck in somewhere and wait for it to pass
+                    // too cold or too blustery to spin: it waits a little, then uses the time to look around instead
                     weatherWaits++;
-                    State = g.Windy ? "wait-wind" : "huddle";
-                    if (weatherWaits == 1) M.Log("WEATHER: " + (g.Windy ? "too windy" : "too cold") + " to spin a web, waiting");
-                    yield return Still(M.R(15, 30));
+                    if (weatherWaits == 1) M.Log("WEATHER: " + (g.Windy ? "too windy" : "too cold") + " to spin a web; waiting, and scouting in the lulls");
+                    if (weatherWaits % 2 == 1) yield return Linger(g.Windy ? "wait-wind" : "huddle", g.Windy ? "waiting for the wind to drop" : "keeping warm", M.R(6, 12), () => g.Windy || g.Chill > 0.7f);
+                    else yield return Scout();
                     continue;
                 }
                 weatherWaits = 0;
@@ -1492,10 +1497,21 @@ namespace DeskSpider
             Web old = null; float od = 320;
             foreach (var w0 in g.Webs)
             {
-                if (!w0.Abandoned || w0.Hub == null || w0.ActiveCount() < 4 || g.Silk > g.SilkCap * 0.85f) continue;
+                if (!w0.Abandoned || w0.Hub == null || w0.ActiveCount() < 4) continue;
                 float d0 = V2.Dist(w0.Hub.P, sp.Pos); if (d0 < od) { od = d0; old = w0; }
             }
-            if (old != null && M.Chance(0.7f)) { yield return Recycle(old); yield break; }
+            // ...unless it's a sound web of its own kind and it has none: then it moves in and mends it rather than build
+            if (old != null && MyWeb == null && old.Grows == g.IsHouse && old.Tangle == g.IsHouse && Usable(old) && Tattered(old) < 0.35f && Displaced(old) < 0.2f && M.Chance(0.6f))
+            {
+                yield return GoNode(old.Hub, 75);
+                if (sp.Interrupted || !goOk || !Usable(old) || !old.Abandoned) yield break;
+                old.Abandoned = false; old.Asleep = false; old.Idle = 0; old.BuiltT = g.Time; old.Catches = 0; old.Age = 0;
+                if (old.OnLay == null) old.OnLay = g.ChargeSilk;
+                MyWeb = old;
+                M.Log("ADOPT: an abandoned web, still sound - it moves in and will mend it");
+                yield break;
+            }
+            if (old != null && g.Silk < g.SilkCap * 0.85f && M.Chance(0.7f)) { yield return Recycle(old); yield break; }
             if (best == null) { yield return Wander(); yield break; }
             yield return GoSurf(best, bestAt, 85);
             // a quick look round
@@ -1799,7 +1815,10 @@ namespace DeskSpider
         {
             State = "hub";
             var w = MyWeb;
-            yield return GoNode(w.Hub, 60);
+            // a big sheet with a second retreat: sometimes it keeps watch from there, nearer the far side of the sheet
+            Node station = w.Hub;
+            if (w.Retreat2 != null && w.Retreat2.Active && w.Retreat2.Deg >= 2 && M.Chance(0.35f)) station = w.Retreat2;
+            yield return GoNode(station, 60);
             if (!goOk) { if (!Usable(w)) MyWeb = null; yield break; }
             if (M.Chance(0.3f)) g.Think(g.Energy < 50 ? "so hungry..." : "waiting for flies");
             float t = 0, leave = M.R(8, 22) * (1.5f - g.Restless) * g.HubStay;
@@ -1820,7 +1839,7 @@ namespace DeskSpider
                     sp.HasUp = false;
                     yield return Hunt(f);
                     sp.HasFocus = false; sp.Wiggle = false;
-                    yield return GoNode(w.Hub, 60);
+                    yield return GoNode(station, 60);
                     if (!goOk) yield break;
                     continue;
                 }
@@ -1831,7 +1850,7 @@ namespace DeskSpider
                     sp.HasUp = false; sp.HasFocus = false;
                     yield return StalkFly(lp);
                     if (sp.Interrupted) yield break;
-                    yield return GoNode(w.Hub, 65);
+                    yield return GoNode(station, 65);
                     if (!goOk) yield break;
                     State = "hub";
                     continue;
@@ -1967,7 +1986,7 @@ namespace DeskSpider
             }
         }
 
-        float repairT, drinkCd, fidgetT = 3, seenDisplacedT = -999; int hubFacing = 1; public float HandledBreakT; HashSet<int> ignoredLog = new HashSet<int>();
+        Web homeFor; float repairT, drinkCd, fidgetT = 3, seenDisplacedT = -999; int hubFacing = 1; public float HandledBreakT; HashSet<int> ignoredLog = new HashSet<int>();
 
         // A broken strand is re-laid only between points that are still where they belong; a node that fell away
         // entirely is re-laid at its old spot. Dangling remnants are eaten first (CleanLoose), never tied back in.
@@ -2720,7 +2739,7 @@ namespace DeskSpider
             for (int it = 0; it < 12; it++)
                 foreach (var s in ActiveSprings)
                 {
-                    if (s.W.Asleep) continue;
+                    if (s.W.Asleep || (s.W.Abandoned && it >= 4)) continue;    // an abandoned web gets a coarser solve
                     V2 d = s.B.P - s.A.P; float L = d.Len;
                     if (L <= s.Rest || L < 1e-5f) continue;
                     float wa = (s.A.Pinned || s.A.Held || !s.A.Active) ? 0 : 1, wb = (s.B.Pinned || s.B.Held || !s.B.Active) ? 0 : 1;
@@ -2758,6 +2777,11 @@ namespace DeskSpider
             sleepT -= dt; if (sleepT > 0) return; sleepT = 0.5f;
             foreach (var w in Webs)
             {
+                {
+                    float bl = float.MaxValue, bt = float.MaxValue, br = float.MinValue, bb = float.MinValue;
+                    foreach (var n in w.Nodes) if (n.Active) { bl = Math.Min(bl, n.P.X); bt = Math.Min(bt, n.P.Y); br = Math.Max(br, n.P.X); bb = Math.Max(bb, n.P.Y); }
+                    w.BL = bl - 30; w.BT = bt - 30; w.BR = br + 30; w.BB = bb + 30;
+                }
                 if (!w.Asleep && !w.Dragline)
                 {
                     w.Floors.Clear();
@@ -3262,11 +3286,12 @@ namespace DeskSpider
                     foreach (var s in ActiveSprings)
                     {
                         if (s.Kind == 3) continue;
+                        var sw = s.W; if (sw.BR > sw.BL && (f.P.X < sw.BL || f.P.X > sw.BR || f.P.Y < sw.BT || f.P.Y > sw.BB)) continue;   // nowhere near that web
                         float t, u;
                         if (!M.SegInt(prev, f.P, s.A.P, s.B.P, out t, out u)) continue;
                         float stick = s.Kind == 2 ? s.W.Stick : s.Kind == 1 ? 0.55f : 0.25f;
                         if (!M.Chance(stick)) continue;
-                        f.Sp = s; f.St = u; f.StuckT = 0; break;
+                        f.Sp = s; f.St = u; f.StuckT = 0; s.Hits++; if (Br != null && s.W == Br.MyWeb) Br.NoteCatch(); break;
                     }
                 }
                 else

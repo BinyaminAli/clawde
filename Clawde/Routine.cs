@@ -104,27 +104,40 @@ namespace DeskSpider
     
         IEnumerator Huddle()
         {
-            State = "huddle";
-            float t = 0, dur = M.R(12, 30);
-            g.Track("keeping warm", () => State == "huddle" ? t / dur : -1);
-            while (t < dur)
+            yield return Linger("huddle", "keeping warm", M.R(12, 30), null);
+        }
+
+        // Waiting is never standing frozen: it grooms its legs and palps, shifts its feet, turns to look about - and
+        // anything struggling in its web ends the wait at once. Every pause in its day goes through here.
+        float lingerT, lingerDur, groomT, glanceT, fidgetNext;
+        IEnumerator Linger(string state, string label, float dur, Func<bool> keep)
+        {
+            State = state; lingerT = 0; lingerDur = dur; fidgetNext = M.R(1.5f, 4);
+            g.Track(label, () => State == state ? lingerT / Math.Max(0.1f, lingerDur) : -1);
+            while (lingerT < dur && (keep == null || keep()))
             {
-                if (sp.Interrupted) yield break;
-                if (MyWeb != null && g.CaughtFresh(MyWeb) != null) yield break;
-                t += g.Dt; yield return null;
+                if (sp.Interrupted) break;
+                if (MyWeb != null && g.CaughtFresh(MyWeb) != null) { M.Log("felt prey in the web - the wait's over"); break; }
+                Fidget();
+                lingerT += g.Dt; yield return null;
             }
+            sp.Wiggle = false; sp.HasLook = false; sp.HasFocus = false; groomT = glanceT = 0;
+        }
+        void Fidget()
+        {
+            if (groomT > 0) { groomT -= g.Dt; if (groomT <= 0) { sp.Wiggle = false; sp.HasFocus = false; } }
+            if (glanceT > 0) { glanceT -= g.Dt; if (glanceT <= 0) sp.HasLook = false; }
+            fidgetNext -= g.Dt; if (fidgetNext > 0) return;
+            fidgetNext = M.R(2.5f, 7);
+            float r = M.R(0, 1);
+            if (r < 0.35f) { sp.HasFocus = true; sp.Focus = sp.Pos + sp.F * (6 * sp.S); sp.Wiggle = true; groomT = M.R(1, 2.2f); }          // grooming
+            else if (r < 0.7f) { for (int k = 0; k < 2; k++) { var lg = sp.Legs[M.Rng.Next(8)]; if (!lg.Lost) lg.Twitch = M.R(0.3f, 0.7f); } }   // shifting its feet
+            else { sp.HasLook = true; sp.Look = sp.Pos + V2.FromAngle(M.R(0, 6.28f)) * 80; glanceT = M.R(0.8f, 1.8f); }                   // a look round
         }
 
         IEnumerator Brace()
         {
-            State = "brace";
-            float t = 0, dur = M.R(8, 20);
-            while (t < dur && g.Windy)
-            {
-                if (sp.Interrupted) yield break;
-                if (MyWeb != null && g.CaughtFresh(MyWeb) != null) yield break;
-                t += g.Dt; yield return null;
-            }
+            yield return Linger("brace", "holding on in the wind", M.R(8, 20), () => g.Windy);
         }
 
         // an old cast skin dangling near home: cut its thread and let it drop

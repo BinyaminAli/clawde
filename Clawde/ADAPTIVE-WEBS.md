@@ -89,23 +89,29 @@ and the spider re-tightens a web once a fifth of it has gone slack. Grown sheets
 phased sessions. Orb weavers do what real ones do instead of bolting rings onto a finished orb: a web
 that has paid its way (2+ catches, more than 1 an hour) is taken down and respun bigger, usually in the
 same place (success raises the spider's aspiration; the site memory remembers the good hunting).
-Not done yet: extending toward where prey passes uncaught, pruning strands that never catch, second
-retreats.
+Since v1.48: prey seen slipping past the web (within its reach, uncaught) counts double in where it
+grows; strands record what they catch, and sheet threads that have caught nothing for half an hour, in a
+part of the sheet where nothing's been caught, are pruned and their silk eaten back; a sheet over 300px
+gets a second retreat at a well-tied anchor on the far side, and the spider sometimes keeps watch from it.
 
 ### Phase 4: territory and migration (shipped in v1.46)
 Done: relocation on poor hunting or restlessness (existing), scouting of unexplored surface, and
-recycling: a scouting spider that finds an abandoned web eats its silk back. Not done: a defined home
-range, or incorporating another spider's web into its own.
+recycling: a scouting spider that finds an abandoned web eats its silk back. Since v1.48: a home range
+centred on where it has lived (wider for a restless spider) biases site choice unless it has decided to
+move away; a scouting spider with no web that finds a sound abandoned web of its own kind moves in and
+mends it instead of building.
 
 ### Phase 5: learning and interaction (shipped in v1.46)
 Done: catches per site kind (corner, gap, framework, span) are learned and bias future site choice
-(saved with the spider). Plucks already habituate (false alarms lower the response). Not done: learning
-the user's pluck patterns as a food signal.
+(saved with the spider). Plucks already habituate (false alarms lower the response). Since v1.48: a pluck followed
+within 25s by something caught in its web is learned as a food signal: it stops habituating and comes
+when you pluck (the association fades if not kept up).
 
 ### Phase 6: performance (shipped in v1.46)
 Done: webs at rest sleep (no physics) until a strand is laid, broken, plucked, flexed, hit by prey,
 rain or wind, the spider comes near, or an anchor's window moves. Grown sheets are saved and restored.
-Not done: a spatial grid for strand queries; coarse simulation of abandoned webs.
+Since v1.48: abandoned webs get a coarser solve (4 passes, not 12); flies only test strands of webs
+whose bounding box they're in; silk collides with the surfaces its web is anchored to.
 
 ## Research basis: what is documented and what is ours
 
@@ -183,6 +189,31 @@ interpreter), and the leg-movement statistics from Gordus's lab.
 - The capture rule is local in its spacing but still computed at design time. The spider then walks
   it in order; it does not re-measure strand by strand if the web is disturbed mid-spiral.
 - Not yet tested over long runs: aging visuals, recycling, kind learning.
+
+## Behaviour review (v1.48)
+
+Every way the spider can sit doing nothing was reviewed:
+- **Rain.** An orb weaver used to tuck in for up to 4 minutes and re-shelter every 20 seconds, so a
+  long rain meant a long freeze. Now:
+  - Light rain doesn't move an orb weaver with a working web.
+  - In heavy rain it shelters 40 to 80 seconds and goes back out.
+  - Anything caught in its web ends the wait.
+  - A house spider never leaves its web for rain: the funnel is its shelter, and it carries on working
+    from it.
+- **All waiting** (shelter, rest, huddling, bracing in wind, daytime naps) now runs through one
+  routine. It grooms, shifts its feet and looks around, and anything caught in its web ends the wait.
+- **Wind and cold** used to mean up to six 15 to 30 second freezes in a row. Now it waits briefly,
+  then scouts in the lulls.
+- **"Lost":** a startle or a drag more than 420px from its web used to abandon the web. It only does
+  now if it can't find a route back.
+- **Brief damage:** a grown sheet is no longer abandoned when its retreat briefly has only two
+  threads.
+
+Left as they are, because each one is short, reacts to what's happening and has an exit:
+- freezing at the start of typing (it gets used to it);
+- freezing for a wasp;
+- standing still for a courting male;
+- moulting.
 
 ## Test environments (each phase)
 Single empty monitor; two adjacent monitors; narrow vertical gap; long horizontal gap; scattered

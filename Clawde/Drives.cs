@@ -91,14 +91,7 @@ namespace DeskSpider
         // a tired spider without a web just tucks in somewhere for a while
         System.Collections.IEnumerator Rest()
         {
-            State = "rest";
-            float t = 0, dur = M.R(20, 45) * (0.5f + g.Fatigue);
-            g.Track("resting", () => State == "rest" ? t / dur : -1);
-            while (t < dur && g.Fatigue > 0.15f)
-            {
-                if (sp.Interrupted || g.Hunger > 0.85f || g.Fear > 0.6f) yield break;
-                t += g.Dt; yield return null;
-            }
+            yield return Linger("rest", "resting", M.R(20, 45) * (0.5f + g.Fatigue), () => g.Fatigue > 0.15f && g.Hunger < 0.85f && g.Fear < 0.6f);
         }
     }
 }

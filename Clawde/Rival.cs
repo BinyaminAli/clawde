@@ -373,7 +373,7 @@ namespace DeskSpider
                         var sp = MySpring(pf.Web, pf.Spring);
                         if (sp != null && sp.Active)
                         {
-                            lf = new Fly(); lf.NetId = pf.Id; lf.Kind = pf.Kind; lf.Sp = sp; lf.St = pf.St; lf.P = V2.Lerp(sp.A.P, sp.B.P, pf.St);
+                            lf = new Fly(); lf.NetId = pf.Id; lf.Kind = pf.Kind; lf.Sp = sp; lf.St = pf.St; sp.Hits++; if (sp.W == Br.MyWeb) Br.NoteCatch(); lf.P = V2.Lerp(sp.A.P, sp.B.P, pf.St);
                             if (pf.State == "wrapped") { lf.Wrapped = true; lf.Wrap = 1; }
                             Flies.Add(lf);
                             if (Debug) M.Log("fly " + pf.Id + " caught in my web");
@@ -786,7 +786,9 @@ namespace DeskSpider
             if (Danger()) return;
             if (SacAlarm()) return;
             if (BondMind()) return;
-            if (g.Rain > 0.35f && Prio < 2 && BuildingWeb == null && !g.Sheltered(sp.Pos) && g.Time > shelterCd)
+            bool webbed = MyWeb != null && Usable(MyWeb);
+            if (g.Rain > (webbed && !g.IsHouse ? 0.55f : 0.35f) && Prio < 2 && BuildingWeb == null && !g.Sheltered(sp.Pos) && g.Time > shelterCd
+                && !(webbed && g.IsHouse && V2.Dist(sp.Pos, MyWeb.Hub.P) < 40))
             {
                 shelterCd = g.Time + 20;
                 Cleanup(); stack.Clear(); waiting = false;
@@ -1107,6 +1109,14 @@ namespace DeskSpider
             // an orb weaver with a web doesn't flee the rain: it tucks under the nearest cover beside the web,
             // or simply hunkers on the hub with its legs drawn in, and goes back out when the rain eases
             var w = MyWeb; bool hasWeb = w != null && w.Hub != null && Usable(w);
+            if (hasWeb && g.IsHouse)
+            {
+                // a house spider's funnel is its shelter: back into it, still minding the sheet for anything that lands
+                M.Log("rain: back into the funnel, still minding the sheet");
+                yield return GoNode(w.Hub, 75);
+                yield return Linger("shelter", "sitting out the rain", M.R(20, 40), () => g.Rain > 0.3f);
+                shelterCd = g.Time + 60; yield break;
+            }
             V2 from = hasWeb ? w.Hub.P : sp.Pos;
             float reach = hasWeb ? 320 : 600;
             Seg best = null; float bd = float.MaxValue; float along = 0;
@@ -1125,13 +1135,10 @@ namespace DeskSpider
                 yield return GoSurf(best, along, 90);
             }
             else M.Log("hunkering down in the rain");
-            float t = 0;
-            while (t < 240 && g.Rain > 0.15f)
-            {
-                if (sp.Interrupted) yield break;
-                if (hasWeb && g.Rain < 0.5f && g.CaughtFresh(w) != null) { shelterCd = g.Time + 90; M.Log("felt prey in the web, braving the drizzle"); yield break; }
-                t += g.Dt; yield return null;
-            }
+            // it waits out the worst of it, not the last drop - grooming the wet off, watching, and out at once for prey
+            yield return Linger("shelter", "sheltering from the rain", hasWeb ? M.R(40, 80) : M.R(30, 60), () => g.Rain > 0.35f);
+            shelterCd = g.Time + 45;
+            if (hasWeb && !sp.Interrupted) M.Log(g.Rain > 0.35f ? "done waiting - back out to the web in the rain" : "the rain's easing, back out to the web");
         }
 
         // ---------------- ballooning: climb to a high ledge, tiptoe into the breeze, pay out gossamer and let the wind carry it off
@@ -1193,9 +1200,11 @@ namespace DeskSpider
             yield return GoSurf(best, along, 80);
             float t = 0, stay = M.R(35, 90);
             g.Track("napping", () => State == "day-retreat" ? t / stay : -1);
+            fidgetNext = M.R(2, 5);
             while (t < stay && g.Light > 0.6f)
             {
-                if (sp.Interrupted || !Usable(w)) yield break;
+                if (sp.Interrupted || !Usable(w)) { sp.Wiggle = false; sp.HasLook = false; sp.HasFocus = false; yield break; }
+                Fidget();
                 if (g.CaughtFresh(w) != null) { M.Log("felt prey hit the web, rushing out"); yield break; }   // the web tells me
                 var lp = LandedPrey(380); if (lp != null) { yield return StalkFly(lp); yield break; }
                 t += g.Dt; yield return null;

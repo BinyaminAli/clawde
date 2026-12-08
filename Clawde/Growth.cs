@@ -145,6 +145,7 @@ namespace DeskSpider
                 BroodSave(d); PlacesSave(d); HillSave(d); FamilySave(d); SkinsSave(d); if (traitsSet) TraitsSave(d); SpeciesSave(d); SurveySave(d);
                 if (savedRgb) d["rgb"] = Rgb;
                 File.WriteAllText(SelfPath, J.Str(d));
+                if (webLoaded) SaveWeb();
             }
             catch { }
         }

@@ -27,7 +27,7 @@ namespace DeskSpider
         public float NextGrowT;
         public int GrownN, Struct, LineN;                     // strands grown; load-bearing lines laid; line ids handed out
         public HashSet<Node> Tube = new HashSet<Node>();      // the retreat
-        public float GrowR; public int Phase, PhaseN;           // the sheet's working radius, and where it is in the cycle there
+        public float GrowR; public int Phase, PhaseN; public string SiteKind;           // the sheet's working radius, and where it is in the cycle there
         public Dictionary<Node, int> LineOf = new Dictionary<Node, int>();
         public Dictionary<int, List<Node>> Lines = new Dictionary<int, List<Node>>();   // load-bearing lines, knot by knot
         public List<Node[]> Tris = new List<Node[]>();
@@ -378,7 +378,7 @@ namespace DeskSpider
                         {
                             float want = Math.Max(150, w.Target), nr = w.GrowR * M.R(1.3f, 1.6f);
                             if (w.GrowR >= want * 1.6f && M.Chance(0.6f)) { M.Log("GROW: as far as it means to go for now"); break; }
-                            w.GrowR = Math.Min(nr, Math.Max(want * 1.6f, w.GrowR + 60)); w.Phase = 0;
+                            w.GrowR = Math.Min(Math.Min(nr, Math.Max(want * 1.6f, w.GrowR + 60)), Math.Max(110, w.Extent() + 200)); w.Phase = 0;   // never far past what's actually there
                             M.Log("GROW: reaching further out, to " + (int)w.GrowR + "px; " + PhaseName[0]);
                         }
                         if (++idle > 8) { M.Log("GROW: nothing more worth the silk here"); break; }
@@ -421,7 +421,7 @@ namespace DeskSpider
         IEnumerator LayProp(Web w, Prop p, Action<bool> done)
         {
             done(false);
-            if ((p.Kind == "bridge" && g.Covered(p.FromP)) || (p.To == null && g.Covered(p.ToP))) yield break;   // a window's there now
+            if ((p.Kind == "bridge" && g.Covered(p.FromP, p.FromSeg.Hwnd)) || (p.To == null && g.Covered(p.ToP, p.Seg.Hwnd))) yield break;   // a window's there now
             if (p.Kind == "weave") { IEnumerator wv = LayWeave(w, p, done); while (wv.MoveNext()) yield return wv.Current; yield break; }
             Node from = p.From, to = p.To;
             if (p.Kind == "bridge")
@@ -437,7 +437,7 @@ namespace DeskSpider
             if (sp.Interrupted || !goOk) { if (p.Kind == "bridge") w.Nodes.Remove(from); yield break; }
             if (to == null)
             {
-                if (g.Covered(p.ToP)) yield break;
+                if (g.Covered(p.ToP, p.Seg.Hwnd)) yield break;
                 to = w.AddNode(p.ToP); to.Pinned = true; to.Hwnd = p.Seg.Hwnd; to.Side = p.Seg.Side;
                 sp.LayFrom = from;
                 yield return GoNode(to, 80);                     // carrying the line round to the anchor

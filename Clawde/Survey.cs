@@ -68,13 +68,17 @@ namespace DeskSpider
         // nothing it hasn't built yet now lies under a window
         public bool PlanClear(Web w)
         {
-            foreach (var n in w.Nodes) if (!n.Active && Covered(n.P)) return false;   // (silk already laid stays where it is)
+            foreach (var n in w.Nodes) if (!n.Active && Covered(n.P, n.Hwnd)) return false;   // (silk already laid stays where it is)
             return true;
         }
-        public bool Covered(V2 p)
+        // is there a window over this spot? Only windows above the one it's anchored to count (they come in z-order,
+        // top first): an edge that's on show is not covered just because a bigger window lies behind it
+        public bool Covered(V2 p) { return Covered(p, IntPtr.Zero); }
+        public bool Covered(V2 p, IntPtr on)
         {
             foreach (var win in World.Wins)
             {
+                if (on != IntPtr.Zero && win.H == on) break;
                 if (win.Cls == "Shell_TrayWnd" || win.Cls == "Shell_SecondaryTrayWnd") continue;
                 var R = win.R;
                 if (p.X > R.L + 3 && p.X < R.R - 3 && p.Y > R.T + 3 && p.Y < R.B - 3) return true;
@@ -206,10 +210,25 @@ namespace DeskSpider
         // ---------------- ambition: how big a web it wants now
         // Aspire is life history: webs that caught well make it bolder next time, failures make it more modest.
         public float Aspire = 1;
+        // what it has learned of each kind of site: hours spent in webs of that kind and what they caught
+        readonly Dictionary<string, float[]> kindStats = new Dictionary<string, float[]>();
+        float KindFactor(string kind)
+        {
+            float[] k; if (kind == null || !kindStats.TryGetValue(kind, out k) || k[0] < 0.3f) return 1;
+            float tot = 0, hrs = 0; foreach (var v in kindStats.Values) { tot += v[1]; hrs += v[0]; }
+            float mine = k[1] / k[0], all = (tot + 1) / (hrs + 0.5f);
+            return M.Clamp((float)Math.Sqrt((mine + 0.2f) / (all + 0.2f)), 0.5f, 1.8f);   // a kind that has fed it well pulls
+        }
         void NoteWebOutcome(Web w)
         {
             if (!w.Complete) { Aspire = M.Clamp(Aspire * 0.92f, 0.5f, 8); return; }
             float hrs = w.Age / 3600f, rate = w.Catches / (hrs + 0.15f);
+            if (w.SiteKind != null)
+            {
+                float[] k; if (!kindStats.TryGetValue(w.SiteKind, out k)) { k = new float[2]; kindStats[w.SiteKind] = k; }
+                k[0] += hrs; k[1] += w.Catches;
+                M.Log("LEARN: " + w.SiteKind + " sites: " + k[1] + " catches in " + k[0].ToString("0.0") + "h (pull x" + KindFactor(w.SiteKind).ToString("0.00") + ")");
+            }
             float was = Aspire;
             if (rate > 3) Aspire *= 1.25f; else if (rate > 1) Aspire *= 1.08f; else if (hrs > 0.3f) Aspire *= 0.88f;
             Aspire = M.Clamp(Aspire, 0.5f, 8);
@@ -344,7 +363,8 @@ namespace DeskSpider
                 float fit = (float)Math.Exp(-Math.Abs(Math.Log(c.Size / target)) * 1.1f);
                 float stab = 1; foreach (var h in c.Vh) stab = Math.Min(stab, Stability(h));
                 float d = V2.Dist(sp.Pos, c.Hub);
-                c.Score *= (0.08f + fit * fit) * (0.15f + stab) * SiteFactor(c.Hub);   // it wants what it set out to build
+                c.Score *= (0.08f + fit * fit) * (0.15f + stab) * SiteFactor(c.Hub);
+                c.Score *= KindFactor(c.Kind);                                       // what it has learned of places like this   // it wants what it set out to build
                 if (IsHouse)
                 {
                     c.Score *= DarkSpot(c.Hub);
@@ -381,7 +401,7 @@ namespace DeskSpider
                 pick -= kv.Key.Score;
                 if (pick <= 0)
                 {
-                    kv.Value.Target = Project;
+                    kv.Value.Target = Project; kv.Value.SiteKind = kv.Key.Kind;
                     SiteWhy = kv.Key.Why; LastFit = (float)Math.Exp(-Math.Abs(Math.Log(kv.Key.Size / target)) * 1.1f);
                     foreach (var n in SiteNotes) if (n.Poly == kv.Key.Poly) n.Chosen = true;
                     if (!quietSite) M.Log("SITE chosen: " + SiteWhy + " at " + (int)kv.Key.Hub.X + "," + (int)kv.Key.Hub.Y);
@@ -524,10 +544,18 @@ namespace DeskSpider
             var ws = new Dictionary<string, object>();
             foreach (var kv in winStats) if (kv.Value.Obs > 0.02f) ws[kv.Key] = new object[] { Math.Round(kv.Value.Obs, 3), Math.Round(kv.Value.Moves, 1), Math.Round(kv.Value.Gone, 1) };
             d["windows"] = ws;
+            var ks = new Dictionary<string, object>(); foreach (var kv in kindStats) ks[kv.Key] = new object[] { Math.Round(kv.Value[0], 3), Math.Round(kv.Value[1], 1) };
+            d["sitekinds"] = ks;
         }
         void SurveyLoad(Dictionary<string, object> d)
         {
             Silk = (float)J.D(d, "silk", -1); Aspire = (float)J.D(d, "aspire", 1);
+            object ko; if (d.TryGetValue("sitekinds", out ko) && ko is Dictionary<string, object>)
+                foreach (var kv in (Dictionary<string, object>)ko)
+                {
+                    var arr = kv.Value as object[]; if (arr == null && kv.Value is System.Collections.ArrayList) arr = ((System.Collections.ArrayList)kv.Value).ToArray();
+                    if (arr != null && arr.Length >= 2) kindStats[kv.Key] = new float[] { Convert.ToSingle(arr[0]), Convert.ToSingle(arr[1]) };
+                }
             object o; if (d.TryGetValue("windows", out o) && o is Dictionary<string, object>)
                 foreach (var kv in (Dictionary<string, object>)o)
                 {

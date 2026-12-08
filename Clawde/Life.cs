@@ -174,6 +174,7 @@ namespace DeskSpider
         public void FlexWeb(Web w, V2 dir, float amp)
         {
             if (w == null || w.Hub == null) return;
+            w.Asleep = false;
             foreach (var n in w.Nodes)
             {
                 if (!n.Active || n.Pinned || n.Held) continue;

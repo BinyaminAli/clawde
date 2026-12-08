@@ -319,7 +319,7 @@ namespace DeskSpider
         public bool Held; public V2 HoldP; public bool Active; public Web W; public int Deg; public float U;
         public V2 Home; public bool HasHome; public float RestoredT = -999;   // where the node sat in the finished web
     }
-    class Spring { public Node A, B; public float Rest; public int Kind; public bool Active, Broken, Repaired; public Web W; public int Id = -1; public float Wet; }
+    class Spring { public Node A, B; public float Rest; public int Kind; public bool Active, Broken, Repaired; public Web W; public int Id = -1; public float Wet, Born = -1e6f; }
     // Kind: 0 frame, 1 radial, 2 capture spiral, 3 dragline
 
     partial class Web
@@ -329,6 +329,7 @@ namespace DeskSpider
         public List<Node> Nodes = new List<Node>();
         public List<Spring> Springs = new List<Spring>();
         public Node Hub; public bool Complete, Damaged, Building, Dragline; public float Age, Life = -1;
+        public bool Asleep; public float StillT;                 // a web at rest isn't simulated until something disturbs it
         public float BuiltT = -1, LastCatchT = -1, DecayT, Idle; public List<V2> Deco; public int DecoN; public int Catches; public bool Abandoned; public float Tenure = M.R(900, 2400);
         public string NetId; public int NextSid;
         public List<Node> Verts; public bool[] SurfEdge; public List<Spring>[] Frame;
@@ -345,7 +346,7 @@ namespace DeskSpider
         {
             if (s.Active || s.Broken) return;
             if (OnLay != null) OnLay(s);                     // the silk it costs
-            s.Active = true; s.Rest = Math.Max(0.5f, V2.Dist(s.A.P, s.B.P) * tension);
+            s.Active = true; s.Rest = Math.Max(0.5f, V2.Dist(s.A.P, s.B.P) * tension); s.Born = Game.Now; Asleep = false;
             if (!s.A.Active) { s.A.Active = true; s.A.PP = s.A.P; }
             if (!s.B.Active) { s.B.Active = true; s.B.PP = s.B.P; }
             s.A.Deg++; s.B.Deg++;
@@ -1486,12 +1487,43 @@ namespace DeskSpider
                     if (wgt > bestW) { bestW = wgt; best = s; bestAt = at; }
                 }
             }
+            // an old abandoned web nearby is silk going spare: it goes and eats what it can of it first
+            Web old = null; float od = 320;
+            foreach (var w0 in g.Webs)
+            {
+                if (!w0.Abandoned || w0.Hub == null || w0.ActiveCount() < 4 || g.Silk > g.SilkCap * 0.85f) continue;
+                float d0 = V2.Dist(w0.Hub.P, sp.Pos); if (d0 < od) { od = d0; old = w0; }
+            }
+            if (old != null && M.Chance(0.7f)) { yield return Recycle(old); yield break; }
             if (best == null) { yield return Wander(); yield break; }
             yield return GoSurf(best, bestAt, 85);
             // a quick look round
             sp.HasLook = true; sp.Look = sp.Pos + V2.FromAngle(M.R(0, 6.28f)) * 80;
             yield return Wait(M.R(0.4f, 1.0f));
             sp.HasLook = false;
+        }
+
+        // walking an abandoned web and eating its silk, a patch at a time, until it's had its fill or the web is gone
+        IEnumerator Recycle(Web w)
+        {
+            State = "recycle"; int eaten = 0;
+            M.Log("RECYCLE: an abandoned web nearby - eating its silk back");
+            for (int k = 0; k < 6; k++)
+            {
+                Spring near = null; float bd = float.MaxValue;
+                foreach (var s in w.Springs) if (s.Active && s.Kind != 3) { float d = V2.Dist((s.A.P + s.B.P) * 0.5f, sp.Pos); if (d < bd) { bd = d; near = s; } }
+                if (near == null || g.Silk > g.SilkCap * 0.95f) break;
+                Node to = near.A.Pinned ? near.A : near.B.Pinned ? near.B : near.A;
+                yield return GoNode(to, 70);
+                if (sp.Interrupted || !goOk) break;
+                sp.Wiggle = true;
+                var bite = new List<Spring>(); foreach (var s in w.Springs) if (s.Active && V2.Dist((s.A.P + s.B.P) * 0.5f, sp.Pos) < 45) bite.Add(s);
+                foreach (var s in bite) { g.EatSilk(s); eaten++; yield return Wait(0.06f); if (sp.Interrupted) break; }
+                sp.Wiggle = false;
+                if (sp.Interrupted) break;
+            }
+            sp.Wiggle = false;
+            if (eaten > 0) M.Log("RECYCLE: ate " + eaten + " old threads (silk " + (int)g.Silk + ")");
         }
 
         IEnumerator Wander()
@@ -2440,7 +2472,7 @@ namespace DeskSpider
 
         void Update(float dt)
         {
-            FrameNo++; Dt = dt; Time += dt;
+            FrameNo++; Dt = dt; Time += dt; Now = Time;
             monTimer -= dt;
 #if MAC
             if (monTimer <= 0) { monTimer = 3; MacPlat.RefreshScreens(); if (World.ScanMonitors()) ResizeCanvas(); }
@@ -2452,7 +2484,12 @@ namespace DeskSpider
             World.Scan();
             foreach (var w in Webs)
                 foreach (var n in w.Nodes)
-                    if (n.Pinned && !World.Track(ref n.P, n.Hwnd, n.Side)) { n.Pinned = false; n.Hwnd = IntPtr.Zero; }
+                {
+                    if (!n.Pinned) continue;
+                    V2 was = n.P;
+                    if (!World.Track(ref n.P, n.Hwnd, n.Side)) { n.Pinned = false; n.Hwnd = IntPtr.Zero; w.Asleep = false; }
+                    else if (w.Asleep && (n.P - was).Len2 > 0.01f) w.Asleep = false;           // its window moved: wake up
+                }
             RebuildActive();
             UpdateInput(dt);
             UpdateBond(dt);
@@ -2466,7 +2503,7 @@ namespace DeskSpider
             UpdateFlies(dt);
             Sp.Update(dt);
             if (FlyStream > 0) { flyStreamAcc += dt * FlyStream / 60f; if (flyStreamAcc >= 1) { int n = (int)flyStreamAcc; flyStreamAcc -= n; ReleaseFlies(n); } }
-            Sp.UpdateShed(dt); UpdateHusks(dt); UpdateGrowth(dt); UpdateBrood(dt); UpdateMale(dt); UpdateWeatherMood(dt); UpdateDrips(dt); UpdateDrives(dt); UpdatePlaces(dt); UpdateReactions(dt); UpdateAnts(dt); UpdateGlance(dt); UpdateSurvey(dt); UpdateSilk(dt); UpdateSag(dt);
+            Sp.UpdateShed(dt); UpdateHusks(dt); UpdateGrowth(dt); UpdateBrood(dt); UpdateMale(dt); UpdateWeatherMood(dt); UpdateDrips(dt); UpdateDrives(dt); UpdatePlaces(dt); UpdateReactions(dt); UpdateAnts(dt); UpdateGlance(dt); UpdateSurvey(dt); UpdateSilk(dt); UpdateSag(dt); UpdatePersist(dt);
             Br.Update(dt);
             NetUpdate(dt);
 #if !MAC
@@ -2600,7 +2637,7 @@ namespace DeskSpider
             else if (hoverSpring != null && hoverSpring.Active)
             {
                 // a click only plucks the thread; the silk is pulled out only once the pointer drags it away
-                pressSpring = hoverSpring; pressAt = cursor;
+                pressSpring = hoverSpring; pressAt = cursor; hoverSpring.W.Asleep = false;
             }
         }
         Spring pressSpring; V2 pressAt;
@@ -2669,8 +2706,9 @@ namespace DeskSpider
         {
             SpiderWeight(dt);
             V2 gacc = new V2(0, (float)Rules.SilkGravity * (1 + (float)Rules.RainSilkWeight * Rain) * dt * dt);
+            UpdateSleep(dt);
             foreach (var w in Webs)
-                foreach (var n in w.Nodes)
+                if (!w.Asleep) foreach (var n in w.Nodes)
                 {
                     if (!n.Active && !n.Held) continue;
                     if (n.Held) { n.PP = n.P; n.P = n.HoldP; continue; }
@@ -2681,6 +2719,7 @@ namespace DeskSpider
             for (int it = 0; it < 12; it++)
                 foreach (var s in ActiveSprings)
                 {
+                    if (s.W.Asleep) continue;
                     V2 d = s.B.P - s.A.P; float L = d.Len;
                     if (L <= s.Rest || L < 1e-5f) continue;
                     float wa = (s.A.Pinned || s.A.Held || !s.A.Active) ? 0 : 1, wb = (s.B.Pinned || s.B.Held || !s.B.Active) ? 0 : 1;
@@ -2691,13 +2730,39 @@ namespace DeskSpider
                 }
         }
 
+        public static float Now;
+
+        // Webs that have come to rest sleep: no integration, no constraint passes. Anything that could move one wakes it -
+        // the spider near it, a catch in it, a thread laid or broken, a window it's tied to moving, weather.
+        float sleepT;
+        void UpdateSleep(float dt)
+        {
+            sleepT -= dt; if (sleepT > 0) return; sleepT = 0.5f;
+            foreach (var w in Webs)
+            {
+                if (w.Dragline || w.Building || (!w.Complete && !w.Abandoned)) { w.Asleep = false; w.StillT = 0; continue; }
+                float l = float.MaxValue, t = float.MaxValue, r = float.MinValue, b = float.MinValue, mv = 0;
+                foreach (var n in w.Nodes)
+                {
+                    if (!n.Active) continue;
+                    l = Math.Min(l, n.P.X); r = Math.Max(r, n.P.X); t = Math.Min(t, n.P.Y); b = Math.Max(b, n.P.Y);
+                    if (!n.Pinned) mv = Math.Max(mv, (n.P - n.PP).Len); else if (n.Hwnd != IntPtr.Zero && n.Held) mv = 1;
+                }
+                bool near = Sp != null && Sp.Pos.X > l - 40 && Sp.Pos.X < r + 40 && Sp.Pos.Y > t - 40 && Sp.Pos.Y < b + 40;
+                bool busy = near || Rain > 0.05f || Wind > 0.4f || dragNode != null;
+                foreach (var f in Flies) if (f.Sp != null && f.Sp.W == w && !f.Dead) busy = true;
+                if (busy || mv > 0.03f) { w.Asleep = false; w.StillT = 0; continue; }
+                w.StillT += 0.5f;
+                if (w.StillT > 3 && !w.Asleep) { w.Asleep = true; foreach (var n in w.Nodes) n.PP = n.P; }
+            }
+        }
         public void CutStrand(Spring s) { Break(s); }
         public static float PreyMeal(string kind) { return kind == "moth" ? 1.4f : kind == "gnat" ? 0.4f : kind == "wasp" ? 1.6f : 1f; }
 
         void Break(Spring s)
         {
             if (!s.Active) return;
-            s.Active = false; s.Broken = true; s.W.Damaged = true;
+            s.Active = false; s.Broken = true; s.W.Damaged = true; s.W.Asleep = false;
             if (!eatingSilk && Br != null && s.W == Br.MyWeb) LastOwnBreakT = Time;   // felt through the silk
             s.A.Deg--; s.B.Deg--;
             if (s.A.Deg <= 0 && !s.A.Pinned && !s.A.Held) s.A.Active = false;
@@ -2713,6 +2778,13 @@ namespace DeskSpider
                 var w = Webs[wi];
                 w.Age += dt;
                 if (!w.Dragline && w.Complete) w.Wear = Math.Min(1, w.Wear + dt / (5 * 3600f) * (1 + 1.5f * Rain + 0.8f * Math.Min(1, Wind)));   // ~5 h to dry out
+                // silk creeps: a web slowly loses its tension (faster as it wears, in rain and wind), which is what keeps
+                // its owner going round taking up the slack
+                if (!w.Dragline && w.Complete && !w.Asleep)
+                {
+                    float creep = dt * (0.02f / 3600f) * (1 + 2 * w.Wear + Rain + 0.5f * Math.Min(1, Wind));
+                    foreach (var s in w.Springs) if (s.Active && s.Kind != 3) s.Rest *= 1 + creep;
+                }
                 Spring worst = null; float ws = 0;
                 foreach (var s in w.Springs)
                 {
@@ -2885,6 +2957,13 @@ namespace DeskSpider
                 startS = M.Clamp(ss.Along(r.P), ss.A, ss.B); extra.Add(new KeyValuePair<int, float>(startSeg, startS));
             }
             int goalSeg = -1; float goalS = 0;
+            if (goalNode != null && goalNode.Pinned)
+            {
+                // likewise a fresh anchor with nothing tied to it yet: head for the surface it sits on
+                bool inGraph = false;
+                foreach (var s2 in ActiveSprings) if (s2.A == goalNode || s2.B == goalNode) { inGraph = true; break; }
+                if (!inGraph) { gh = goalNode.Hwnd; gside = goalNode.Side; gp = goalNode.P; goalNode = null; }
+            }
             if (goalNode == null)
             {
                 goalSeg = World.FindSeg(gh, gside, gp); if (goalSeg < 0) return null;
@@ -3207,6 +3286,9 @@ namespace DeskSpider
             foreach (var s in ActiveSprings)
             {
                 uint c = s.Kind == 2 ? (s.W.Wear > 0.05f ? AgedSpiral(s.W.Wear) : cSpiral) : s.Kind == 3 ? cDrag : cSilk;
+                // the web's history in its silk: threads laid in the last while are brighter, so repairs and extensions
+                // stand out against the original until they weather in
+                if (s.Kind != 3 && !Cv.Halo) { float age = Time - s.Born; if (age < 900 && s.W.Complete) { int k = (int)(30 * (1 - age / 900)); c = Canvas.Col(Math.Min(255, (int)(c >> 24) + k), 236 + k / 2, 240 + k / 3, 242 + k / 3 > 255 ? 255 : 242 + k / 3); } }
                 if (s == hoverSpring && !Cv.Halo) c = cHover;
                 Cv.Line(s.A.P, s.B.P, c, sh);
                 if (s.W.Wear > 0.2f && !Cv.Halo && s.Kind != 3 && ((uint)s.Id * 2654435761u) % 100 < (uint)(s.W.Wear * 30)) Cv.Dot(V2.Lerp(s.A.P, s.B.P, ((uint)s.Id * 37 % 80 + 10) / 100f), cDust, 0);   // specks of dust

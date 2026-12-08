@@ -33,8 +33,9 @@ namespace DeskSpider
                 else if (glanceWhat == "male" && Male != null) glanceAt = Male.Pos;
                 else if (glanceWhat == "ant") { Ant best = NearAnt(glanceAt, 30); if (best != null) glanceAt = new V2(best.X, best.Y - 2); }
                 bool ok = idleStates.Contains(Br.State) && Sp.Mode == SMode.Walk && Sp.RouteDone && !Sp.HasFocus;
-                if (glanceT <= 0 || !ok) { glanceT = 0; Sp.HasLook = false; glanceCd = M.R(2.5f, 7f); return; }
+                if (glanceT <= 0 || !ok) { glanceT = 0; Sp.HasLook = false; if (IsJumper) Sp.Tilt = 0; glanceCd = IsJumper ? M.R(0.8f, 3f) : M.R(2.5f, 7f); return; }
                 Sp.HasLook = true; Sp.Look = glanceAt;
+                if (IsJumper) Sp.Tilt = M.Clamp(V2.Dot((glanceAt - Sp.Pos).Norm(), Sp.U) * 0.3f, -0.3f, 0.3f);   // eyes up (or down) to it
                 // a jumper (and a house spider on the floor) turns its whole front toward it
                 if ((IsJumper || IsHouse) && Br.MyWeb == null)
                 {
@@ -48,13 +49,14 @@ namespace DeskSpider
             glanceCd = 0.5f;
             if (!idleStates.Contains(Br.State) || Sp.Mode != SMode.Walk || !Sp.RouteDone || Sp.HasFocus) return;
             V2 p = Sp.Pos; float bd = float.MaxValue; string what = null; V2 at = p;
+            float obs = IsJumper ? 1.7f : 1;                                       // a jumper sees far more, and misses nothing
             Action<V2, float, string> consider = (q, r, w) => { float d = V2.Dist(q, p); if (d < r && d > 12 * Sp.S && d / r < bd) { bd = d / r; at = q; what = w; } };
-            foreach (var a in Ants) if (a.Delay <= 0) consider(new V2(a.X, a.Y - 2), 260, "ant");
-            foreach (var h in Husks) if (!h.Landed) consider(h.P, 220, "husk");
-            if (Male != null) consider(Male.Pos, 320, "male");
-            float cv = CursorVel.Len; if (cv > 40 && cv < 700) consider(CursorPos, 200, "pointer");
+            foreach (var a in Ants) if (a.Delay <= 0) consider(new V2(a.X, a.Y - 2), 260 * obs, "ant");
+            foreach (var h in Husks) if (!h.Landed) consider(h.P, 220 * obs, "husk");
+            if (Male != null) consider(Male.Pos, 320 * obs, "male");
+            float cv = CursorVel.Len; if (cv > 40 && cv < 700) consider(CursorPos, 200 * obs, "pointer");
             if (what == null) return;
-            if (!M.Chance(what == "male" ? 0.9f : what == "ant" ? 0.45f : 0.35f)) { glanceCd = M.R(1, 3); return; }
+            if (!M.Chance(IsJumper ? 0.95f : what == "male" ? 0.9f : what == "ant" ? 0.45f : 0.35f)) { glanceCd = M.R(1, 3); return; }
             glanceAt = at; glanceWhat = what; glanceT = M.R(0.8f, 2.4f);
             if (Debug) M.Log("glance: " + what);
         }

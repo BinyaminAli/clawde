@@ -123,9 +123,12 @@ namespace DeskSpider
                     V2 prev = h.P; h.P += h.Vel * dt; h.Ang += h.Spin * dt;
                     foreach (var s in World.Segs)
                     {
-                        if (!s.Hz || s.N.Y > -0.5f || h.P.X < s.A || h.P.X > s.B) continue;
+                        if (!s.Hz || s.N.Y > -0.5f || h.P.X < s.A || h.P.X > s.B || UnderTaskbar(s)) continue;
                         if (prev.Y <= s.C - 1 && h.P.Y > s.C - 1.5f) { h.P.Y = s.C - 1.5f; h.Landed = true; break; }
                     }
+                    if (!h.Landed)                                                // or on top of the taskbar
+                        foreach (var w in World.Wins)
+                            if (w.Cls != null && w.Cls.EndsWith("TrayWnd") && h.P.X >= w.R.L && h.P.X <= w.R.R && prev.Y <= w.R.T - 1 && h.P.Y > w.R.T - 1.5f) { h.P.Y = w.R.T - 1.5f; h.Landed = true; break; }
                     if (h.P.Y > World.V.B + 20) h.T = 999;
                 }
                 if (h.T > 90) Husks.RemoveAt(i);
@@ -343,12 +346,16 @@ namespace DeskSpider
             if (g.MouseBusy || sp.Mode != SMode.Walk) return false;
             V2 c = g.CursorPos, v = g.CursorVel;
             float d = V2.Dist(c, sp.Pos);
+            // only the house spider is truly skittish about the pointer (the scurry and the dead stop); a jumper
+            // finds it fascinating, and the web spiders just flinch when it brushes right past
+            if (g.IsJumper) return false;
             float closing = V2.Dot(v, (sp.Pos - c).Norm());
             // anything brushing past right next to it always gets a flinch, whatever it is doing
             // while it is checking out a buzz (and just after) the pointer is "prey": only a real swipe scares it
             bool curious = State == "investigate" || g.Time - investigateEndT < 4;
             if (d < 35 && v.Len > (curious ? 1200 : 600) * (1 + g.Trust) && g.Time > flinchCd) { flinchCd = g.Time + 2f; sp.Flinch = 0.25f; }
             if (Prio >= 4 || g.Time < startleCd) return false;
+            if (!g.IsHouse) return false;
             if (curious && v.Len < 1400) return false;
             if (d > (40 + 90 * startle) * (1 - 0.5f * g.Trust) * (1.4f - 0.8f * g.Bold)) return false;   // a trusted pointer has to come much closer                     // only a real lunge at it counts, not ordinary mouse traffic
             if (closing < (550 + (1 - startle) * 600) * (1 + g.Trust) * (0.7f + 0.6f * g.Bold)) return false;
@@ -449,7 +456,7 @@ namespace DeskSpider
 
         // ---------------- web upkeep
         // How far the anchor points have moved with their windows since the web was finished.
-        V2 Shift(Web w)
+        public V2 Shift(Web w)
         {
             V2 sum = new V2(0, 0); int n = 0;
             foreach (var v in w.Verts) if (v.Pinned && v.HasHome) { sum += v.P - v.Home; n++; }

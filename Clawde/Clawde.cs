@@ -204,7 +204,9 @@ namespace DeskSpider
                 if (hz) { if (c >= m.T && c < m.B) { int lo = Math.Max(a, m.L), hi = Math.Min(b, m.R - 1); if (lo <= hi) iv.Add(new int[] { lo, hi }); } }
                 else { if (c >= m.L && c < m.R) { int lo = Math.Max(a, m.T), hi = Math.Min(b, m.B - 1); if (lo <= hi) iv.Add(new int[] { lo, hi }); } }
             }
-            for (int j = 0; j < wi && iv.Count > 0; j++)
+            // the taskbar is always on top: nothing hides its edges (a maximised window sits flush against it)
+            bool tray = Wins[wi].Cls != null && Wins[wi].Cls.EndsWith("TrayWnd");
+            for (int j = 0; j < wi && iv.Count > 0 && !tray; j++)
             {
                 var o = Wins[j].R;
                 if (hz) { if (c >= o.T && c < o.B) iv = Sub(iv, o.L, o.R - 1); }
@@ -230,6 +232,22 @@ namespace DeskSpider
                 WinEdge(i, true, r.B, r.L - 1, r.R, new V2(0, 1), 1);
                 WinEdge(i, false, r.L - 1, r.T - 1, r.B, new V2(-1, 0), 2);
                 WinEdge(i, false, r.R, r.T - 1, r.B, new V2(1, 0), 3);
+            }
+            // and whatever lies behind the taskbar (the screen's bottom edge, the foot of the side edges) is out of reach
+            foreach (var t in Wins)
+            {
+                if (t.Cls == null || !t.Cls.EndsWith("TrayWnd")) continue;
+                var keep = new List<Seg>();
+                foreach (var sg in Segs)
+                {
+                    if (sg.Hwnd == t.H) { keep.Add(sg); continue; }
+                    bool inside = sg.Hz ? sg.C >= t.R.T && sg.C < t.R.B : sg.C >= t.R.L && sg.C < t.R.R;
+                    if (!inside) { keep.Add(sg); continue; }
+                    var iv = new List<int[]>(); iv.Add(new int[] { (int)sg.A, (int)sg.B });
+                    iv = sg.Hz ? Sub(iv, t.R.L, t.R.R - 1) : Sub(iv, t.R.T, t.R.B - 1);
+                    foreach (var p in iv) if (p[1] - p[0] >= 6) { var n = new Seg(); n.Hz = sg.Hz; n.C = sg.C; n.A = p[0]; n.B = p[1]; n.N = sg.N; n.Hwnd = sg.Hwnd; n.Side = sg.Side; keep.Add(n); }
+                }
+                Segs = keep;
             }
         }
 
@@ -378,7 +396,7 @@ namespace DeskSpider
         public Leg[] Legs = new Leg[8];
         public bool Rope; public V2 RopeP; public IntPtr RopeH; public int RopeSide; public Node RopeNode; public float RopeLen; public int RopeMode;
         public bool RouteDrop; float settle, unsupported, anchorCheck, payoutExtra, time;
-        public bool Interrupted; public Node LayFrom; public bool HasUp; public V2 UpOverride; public bool HasFocus; public V2 Focus; public bool HasLook; public V2 Look;
+        public bool Interrupted; public Node LayFrom; public bool HasUp; public V2 UpOverride; public bool HasFocus; public V2 Focus; public bool HasLook; public V2 Look; public float Tilt, Shimmy; float tiltS, shimS;
         public V2 GrabTarget; public bool Wiggle; public float PauseT, WhirlT; public bool ClimbBack, Balloon;
 
         public float H0 { get { return (G != null && G.IsHouse ? 6 : 10) * S; } }     // a house spider is slung low between high knees
@@ -946,23 +964,31 @@ namespace DeskSpider
         void DrawJumperBody(Canvas c, uint col, uint dim, uint halo)
         {
             float s = S;
+            // the head tilts (a curious cock of the head) and the abdomen can waggle (the shimmy before a jump)
+            float fdt = G != null ? G.Dt : 0.016f; tiltS = M.Lerp(tiltS, Tilt, Math.Min(1, fdt * 8)); shimS = M.Lerp(shimS, Shimmy, Math.Min(1, fdt * 10));
+            V2 hF = F.Rot(tiltS * Facing), hU = U.Rot(tiltS * Facing);
             V2 head = Pos + F * (4.5f * s);
-            c.Ellipse(head, F, U, 6 * s, 5.2f * s, 14, col, halo);
-            c.Ellipse(AbdC + F * (3 * s), F, U, 6.5f * s, 5 * s, 14, col, halo);
+            float wag = (float)Math.Sin(time * 30) * shimS;
+            V2 abd = Pos + (AbdC + F * (3 * s) - Pos).Rot(wag * 0.32f) + U * (Math.Abs(wag) * 1.2f * s);
+            V2 aF = F.Rot(wag * 0.32f), aU = U.Rot(wag * 0.32f);
+            c.Ellipse(head, hF, hU, 6 * s, 5.2f * s, 14, col, halo);
+            c.Ellipse(abd, aF, aU, 6.5f * s, 5 * s, 14, col, halo);
             // pale chevrons on the abdomen
-            c.Line(AbdC + F * (1 * s) + U * (2.5f * s), AbdC + F * (3 * s), Canvas.Col(200, 240, 240, 240), 0);
-            c.Line(AbdC + F * (1 * s) - U * (2.5f * s), AbdC + F * (3 * s), Canvas.Col(200, 240, 240, 240), 0);
+            V2 ab0 = abd - aF * (2 * s);
+            c.Line(ab0 + aU * (2.5f * s), ab0 + aF * (2 * s), Canvas.Col(200, 240, 240, 240), 0);
+            c.Line(ab0 - aU * (2.5f * s), ab0 + aF * (2 * s), Canvas.Col(200, 240, 240, 240), 0);
+            // the eyes and palps go with the head
             // the two big anterior median eyes, with a glint, and the smaller ones beside them
             uint eye = Canvas.Col(255, 18, 18, 22), glint = Canvas.Col(230, 255, 255, 255);
-            V2 e1 = head + F * (4.2f * s) + U * (1.6f * s), e2 = head + F * (4.2f * s) - U * (1.6f * s);
-            c.Ellipse(e1, F, U, 1.4f * s, 1.4f * s, 8, eye, 0); c.Ellipse(e2, F, U, 1.4f * s, 1.4f * s, 8, eye, 0);
-            c.Dot(e1 + F * (0.5f * s) + U * (0.5f * s), glint, 0); c.Dot(e2 + F * (0.5f * s) + U * (0.5f * s), glint, 0);
-            c.Dot(head + F * (3.4f * s) + U * (3.6f * s), eye, 0); c.Dot(head + F * (3.4f * s) - U * (3.6f * s), eye, 0);
+            V2 e1 = head + hF * (4.2f * s) + hU * (1.6f * s), e2 = head + hF * (4.2f * s) - hU * (1.6f * s);
+            c.Ellipse(e1, hF, hU, 1.4f * s, 1.4f * s, 8, eye, 0); c.Ellipse(e2, hF, hU, 1.4f * s, 1.4f * s, 8, eye, 0);
+            c.Dot(e1 + hF * (0.5f * s) + hU * (0.5f * s), glint, 0); c.Dot(e2 + hF * (0.5f * s) + hU * (0.5f * s), glint, 0);
+            c.Dot(head + hF * (3.4f * s) + hU * (3.6f * s), eye, 0); c.Dot(head + hF * (3.4f * s) - hU * (3.6f * s), eye, 0);
             // pedipalps, pale and waving
             float pw = (float)Math.Sin(time * 5) * 0.9f * s;
             uint palp = Canvas.Col(230, 235, 230, 220);
-            c.Line(head + F * (5 * s) + U * (0.8f * s), head + F * (7 * s) + U * (1.2f * s + pw), palp, 0);
-            c.Line(head + F * (5 * s) - U * (0.8f * s), head + F * (7 * s) - U * (1.2f * s - pw), palp, 0);
+            c.Line(head + hF * (5 * s) + hU * (0.8f * s), head + hF * (7 * s) + hU * (1.2f * s + pw), palp, 0);
+            c.Line(head + hF * (5 * s) - hU * (0.8f * s), head + hF * (7 * s) - hU * (1.2f * s - pw), palp, 0);
         }
     }
 
@@ -1166,7 +1192,7 @@ namespace DeskSpider
         void Cleanup()
         {
             if (BuildingWeb != null) Abort(BuildingWeb);
-            sp.LayFrom = null; sp.HasUp = false; sp.HasFocus = false; sp.Wiggle = false; sp.Limp = false; sp.Air = false; sp.Display = false; sp.Frozen = false; sp.ClimbBack = false; g.Trespassing = null;
+            LetGoAll(); sp.LayFrom = null; sp.HasUp = false; sp.HasFocus = false; sp.HasLook = false; sp.Tilt = 0; sp.Shimmy = 0; sp.Wiggle = false; sp.Limp = false; sp.Air = false; sp.Display = false; sp.Frozen = false; sp.ClimbBack = false; g.Trespassing = null;
             g.CastA = null; Prio = 0; Mood = "calm";
             foreach (var f in g.Flies)
             {
@@ -2784,6 +2810,25 @@ namespace DeskSpider
             return inside;
         }
 
+        // A house spider wants somewhere low and dark: down near the bottom of the screen, tucked in under a window
+        // (its underside is a ceiling that keeps the light off), or deep in a corner. Never behind the taskbar.
+        float DarkSpot(V2 p)
+        {
+            RC mon = World.Mons[0]; foreach (var m in World.Mons) if (m.Contains(p.X, p.Y)) mon = m;
+            foreach (var w in World.Wins) if (w.Cls != null && w.Cls.EndsWith("TrayWnd") && w.R.Contains(p.X, p.Y)) return 0;
+            float f = M.Clamp((p.Y - mon.T) / Math.Max(1, mon.B - mon.T), 0, 1);
+            if (f < 0.4f) return 0.03f;                                            // never up in the light
+            float sc = 0.2f + 2.6f * f * f;                                        // low down
+            foreach (var w in World.Wins)                                          // under a window's bottom edge
+            {
+                if (w.Cls != null && w.Cls.EndsWith("TrayWnd")) continue;
+                if (p.X > w.R.L + 10 && p.X < w.R.R - 10 && p.Y > w.R.B && p.Y - w.R.B < 260) { sc *= 2.5f; break; }
+            }
+            float edge = Math.Min(Math.Min(p.X - mon.L, mon.R - p.X), mon.B - p.Y);   // tucked against the sides
+            if (edge < 160) sc *= 1.4f;
+            return sc;
+        }
+
         public Web FindSite(Spider sp, bool anywhere = false)
         {
             var segs = World.Segs;
@@ -2828,7 +2873,7 @@ namespace DeskSpider
                         var w = Design(poly, new IntPtr[] { h.Hwnd, h.Hwnd, f.Hwnd, f.Hwnd }, new int[] { h.Side, h.Side, f.Side, f.Side },
                             new bool[] { true, false, true, false }, new IntPtr[] { h.Hwnd, IntPtr.Zero, f.Hwnd, IntPtr.Zero }, new int[] { h.Side, 0, f.Side, 0 },
                             new V2(cx, h.C + D * 0.45f));
-                        float sc = 0.4f + (h.Hwnd != IntPtr.Zero && f.Hwnd != IntPtr.Zero ? 0.6f : 0);
+                        float sc = (0.4f + (h.Hwnd != IntPtr.Zero && f.Hwnd != IntPtr.Zero ? 0.6f : 0)) * (IsHouse ? 0 : 1);   // a house spider wants a corner for its funnel
                         cands.Add(w); scores.Add(sc / (1 + V2.Dist(sp.Pos, w.Hub.P) / 900));
                     }
             }
@@ -2850,7 +2895,7 @@ namespace DeskSpider
                         new IntPtr[] { l.Hwnd, l.Hwnd, r.Hwnd, r.Hwnd }, new int[] { l.Side, l.Side, r.Side, r.Side },
                         new bool[] { true, false, true, false }, new IntPtr[] { l.Hwnd, IntPtr.Zero, r.Hwnd, IntPtr.Zero }, new int[] { l.Side, 0, r.Side, 0 },
                         new V2((l.C + r.C) / 2f, cy));
-                    float sc = 0.4f + (l.Hwnd != IntPtr.Zero && r.Hwnd != IntPtr.Zero ? 0.6f : 0);
+                    float sc = (0.4f + (l.Hwnd != IntPtr.Zero && r.Hwnd != IntPtr.Zero ? 0.6f : 0)) * (IsHouse ? 0 : 1);
                     cands.Add(w); scores.Add(sc / (1 + V2.Dist(sp.Pos, w.Hub.P) / 900));
                 }
             }
@@ -2858,8 +2903,16 @@ namespace DeskSpider
             for (int i = 0; i < cands.Count; i++)
             {
                 scores[i] *= SiteFactor(cands[i].Hub.P);
+                if (IsHouse) scores[i] *= DarkSpot(cands[i].Hub.P);
                 // it only knows what is around it: far sites are out of reach unless it is roaming
-                if (!anywhere && Time >= exploreUntil && V2.Dist(sp.Pos, cands[i].Hub.P) > 550) scores[i] = 0;
+                // (a house spider will walk the whole screen to find somewhere low and dark)
+                if (!anywhere && Time >= exploreUntil && V2.Dist(sp.Pos, cands[i].Hub.P) > (IsHouse ? 2200 : 550)) scores[i] = 0;
+            }
+            if (IsHouse && Debug)
+            {
+                int low = 0; string best = ""; float bs = 0;
+                for (int i = 0; i < cands.Count; i++) { float d = DarkSpot(cands[i].Hub.P); if (d > 0.5f) low++; if (scores[i] > bs) { bs = scores[i]; best = (int)cands[i].Hub.P.X + "," + (int)cands[i].Hub.P.Y; } }
+                M.Log("SITE: " + cands.Count + " candidates, " + low + " low and dark; best " + best);
             }
             float any = 0; foreach (var x in scores) any += x;
             if (any <= 0) return null;
@@ -3093,6 +3146,7 @@ namespace DeskSpider
                     Cv.Line(prev, p, cSilk, sh); prev = p;
                 }
             }
+            if (!Cv.Halo) foreach (var w in Webs) DrawSheetHaze(w);
             foreach (var w in Webs)
                 if (w.Deco != null && !w.Abandoned && w.Hub != null && w.Hub.Active)
                     for (int i = 0; i + 1 < Math.Min(w.DecoN, w.Deco.Count); i += 2) Cv.Line(w.Hub.P + w.Deco[i], w.Hub.P + w.Deco[i + 1], cSilk, sh);

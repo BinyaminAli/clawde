@@ -28,10 +28,46 @@ namespace DeskSpider
         public float Wear;
         public float Stick { get { return 1 - 0.65f * Wear; } }
         public List<Spring> HubLoops = new List<Spring>(), Aux = new List<Spring>();
+        // house spider: the order she walks the funnel and the sheet in, weaving as she goes, and the threads of both
+        public List<Node> SheetPath = new List<Node>(); public List<Spring> SheetS = new List<Spring>();
+        public List<List<Node>> SheetRows = new List<List<Node>>(); public HashSet<Node> SheetSet = new HashSet<Node>();
+        public Node SheetMouth; public List<Node> SheetEnds = new List<Node>(); public List<Node> RimPath = new List<Node>(); public Dictionary<Spring, float> SheetTension = new Dictionary<Spring, float>();
+        public Dictionary<Node, Spring> SheetNext = new Dictionary<Node, Spring>(), SheetX = new Dictionary<Node, Spring>();
     }
 
     partial class Game
     {
+        // the sheet's fine silk between the threads, drawn as a faint haze over each intact cell of the weave
+        void DrawSheetHaze(Web w)
+        {
+            if (w.SheetRows.Count < 2) return;
+            int al = w.Abandoned ? 12 : (int)(34 * (1 - 0.5f * w.Wear));
+            uint haze = Canvas.Col(al, 225, 230, 236);
+            foreach (var rad in w.SheetRows)
+                for (int k = 0; k + 1 < rad.Count; k++)
+                {
+                    Node a = rad[k], b = rad[k + 1]; Spring ab, xa, xb;
+                    if (!w.SheetNext.TryGetValue(a, out ab) || !ab.Active) continue;
+                    if (!w.SheetX.TryGetValue(a, out xa) || !xa.Active || !w.SheetX.TryGetValue(b, out xb) || !xb.Active) continue;
+                    FillTri(a.P, b.P, xb.B.P, haze);
+                    if (xa.B != xb.B) FillTri(a.P, xa.B.P, xb.B.P, haze);
+                }
+        }
+
+        void FillTri(V2 a, V2 b, V2 c, uint col)
+        {
+            if (a.Y > b.Y) { var t = a; a = b; b = t; } if (b.Y > c.Y) { var t = b; b = c; c = t; } if (a.Y > b.Y) { var t = a; a = b; b = t; }
+            int y0 = (int)Math.Ceiling(a.Y), y1 = (int)Math.Floor(c.Y);
+            if (y1 - y0 > 120) return;
+            for (int y = y0; y <= y1; y++)
+            {
+                float xa = c.Y - a.Y < 1e-3f ? a.X : a.X + (c.X - a.X) * (y - a.Y) / (c.Y - a.Y);
+                float xb = y < b.Y ? (b.Y - a.Y < 1e-3f ? a.X : a.X + (b.X - a.X) * (y - a.Y) / (b.Y - a.Y)) : (c.Y - b.Y < 1e-3f ? b.X : b.X + (c.X - b.X) * (y - b.Y) / (c.Y - b.Y));
+                if (xa > xb) { var t = xa; xa = xb; xb = t; }
+                for (int x = (int)Math.Ceiling(xa); x <= (int)Math.Floor(xb); x++) Cv.Put(x, y, col);
+            }
+        }
+
         public bool LegacyWebs;
 
         Web Design(V2[] V, IntPtr[] vh, int[] vs, bool[] surf, IntPtr[] eh, int[] es, V2 hub)
@@ -413,9 +449,14 @@ namespace DeskSpider
             int all = 0, allBroken = 0;
             foreach (var s in w.Springs) { if (s.Active || s.Broken) all++; if (s.Broken && !s.Repaired) allBroken++; }
             V2 sh = Shift(w); int tot = 0, bad = 0;
-            foreach (var n in w.Nodes) if (n.Active && !n.Pinned && !n.Held && n.HasHome) { tot++; if (!InPlace(n, sh, 40)) bad++; }
+            foreach (var n in w.Nodes) if (n.Active && !n.Pinned && !n.Held && n.HasHome && !w.SheetSet.Contains(n)) { tot++; if (!InPlace(n, sh, 40)) bad++; }   // (a sheet settles and sags as it goes: only its breaks count)
             float moved = tot < 6 ? 0 : bad / (float)tot;
             bool cornerGone = !w.Verts[0].Pinned && !w.Verts[0].Active;
+            if (g.Debug && Math.Max(Math.Max(broken / (float)laid, 0.8f * allBroken / Math.Max(1, all)), moved) > 0.22f)
+            {
+                string mv = ""; int c = 0; foreach (var n in w.Nodes) if (n.Active && !n.Pinned && !n.Held && n.HasHome && !w.SheetSet.Contains(n) && !InPlace(n, sh, 40) && c++ < 4) mv += " [" + (w.SheetSet.Contains(n) ? "sheet" : w.Hub == n ? "hub" : "other") + " " + (int)V2.Dist(n.P, n.Home + sh) + "px]";
+                M.Log("WRECK: struct " + broken + "/" + laid + " all " + allBroken + "/" + all + " moved " + bad + "/" + tot + mv);
+            }
             return Math.Max(Math.Max(broken / (float)laid, 0.8f * allBroken / Math.Max(1, all)), moved) + 0.12f * buildGiveUps + (cornerGone ? 1 : 0);
         }
         bool TornApart(Web w) { return BuildWreck(w) > 0.22f; }

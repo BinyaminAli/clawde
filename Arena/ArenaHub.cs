@@ -478,6 +478,7 @@ namespace SpiderArena
                     }
                     break;
                 case "clock_test": if (T - lastWeatherTest > 2) { lastWeatherTest = T; hourOffset += 6; Log("clock shifted: now " + Math.Round(Hour, 1) + "h"); } break;
+                case "weather_set": SetWeather(m); break;
                 case "weather_test": if (T - lastWeatherTest > 5) { lastWeatherTest = T; weatherT = 0; } break;
                 case "spawn_creature": if (wasps.Count == 0) { waspTimer = 0; waspForced = true; } break;
                 case "ping": Send(c, new Dictionary<string, object> { { "type", "pong" }, { "t", T }, { "echo", J.Get(m, "t") } }); break;
@@ -681,6 +682,7 @@ namespace SpiderArena
         {
             double r = rng.NextDouble();
             if (Light < 0.35) return r < 0.75 ? "moth" : r < 0.9 ? "gnat" : "fly";
+            if (Hour > 17 && Temp > 0.5) return r < 0.45 ? "moth" : r < 0.75 ? "gnat" : r < 0.97 ? "fly" : "wasp";   // warm evenings bring the moths out
             return r < 0.66 ? "fly" : r < 0.86 ? "gnat" : r < 0.95 ? "moth" : "wasp";
         }
         public static double PreyMeal(string kind) { return kind == "moth" ? 1.4 : kind == "gnat" ? 0.4 : kind == "wasp" ? 1.6 : 1; }
@@ -720,7 +722,7 @@ namespace SpiderArena
             int freeCount = 0; foreach (var f in flies) if (f.State == "free" || f.State == "landed") freeCount++;
             if (flyTimer <= 0 && clients.Count > 0 && rng.NextDouble() > rain * 0.85)
             {
-                flyTimer = R(Rules.FlySpawnMin, Rules.FlySpawnMax);
+                flyTimer = R(Rules.FlySpawnMin, Rules.FlySpawnMax) * (Temp < 0.3 ? 1.8 : Temp > 0.6 ? 0.75 : 1);   // insects are sluggish in the cold
                 if (freeCount < Rules.MaxFlies) SpawnFly(0.2);
             }
             for (int i = flies.Count - 1; i >= 0; i--)

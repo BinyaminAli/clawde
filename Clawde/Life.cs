@@ -72,6 +72,8 @@ namespace DeskSpider
                 carryFrom = Sp.Pos; carryTo = new V2(Sp.Pos.X > World.V.L + (World.V.R - World.V.L) / 2 ? Sp.Pos.X - 900 : Sp.Pos.X + 900, World.V.T + 400);
                 carryT = 1.5f; Sp.GrabTarget = Sp.Pos; Sp.StartGrab(); M.Log("debug: carried off");
             }
+            string skf = System.IO.Path.Combine(BaseDir, "cutskin_" + Name + ".flag");
+            if (System.IO.File.Exists(skf)) { try { System.IO.File.Delete(skf); } catch { } foreach (var e in Skins) e.Cut(); M.Log("debug: cut the skins loose"); }
             string mf = System.IO.Path.Combine(BaseDir, "moult_" + Name + ".flag");
             if (System.IO.File.Exists(mf)) { try { System.IO.File.Delete(mf); } catch { } if (Stage < AdultStage) { Growth = 1; M.Log("debug: ready to moult"); } }
             string cf = System.IO.Path.Combine(BaseDir, "cut_" + Name + ".flag");
@@ -229,10 +231,11 @@ namespace DeskSpider
         // Hungry spiders invest in bigger capture areas; sated ones build small; starving ones can't afford the silk.
         float WebSizeFactor()
         {
-            if (Energy < 25) return 0.7f;
-            if (Energy < 70) return 1.15f;
-            if (Energy > 88) return 0.8f;
-            return 1f;
+            float k = IsHouse ? 1.6f : IsCellar ? 1.8f : 1f;     // sheet and tangle weavers take over a much bigger space
+            if (Energy < 25) return 0.7f * k;
+            if (Energy < 70) return 1.15f * k;
+            if (Energy > 88) return 0.8f * k;
+            return k;
         }
 
         public Fly CaughtFresh(Web w)
@@ -346,7 +349,9 @@ namespace DeskSpider
             }
             bool onSilk = sp.Rest != null && (sp.Rest.Nd != null || sp.Rest.Sp != null);
             IEnumerator beh; string mood;
-            if (onSilk && MyWeb != null && State == "hub")
+            if (onSilk && MyWeb != null && g.IsCellar && d < 140) { beh = Whirl(); mood = "whirl"; }
+            else if (g.IsHouse && MyWeb != null && Usable(MyWeb) && V2.Dist(sp.Pos, MyWeb.Hub.P) < 400) { beh = Bolt(MyWeb); mood = "bolt"; }
+            else if (onSilk && MyWeb != null && State == "hub")
             {
                 if (d < 70) { beh = DropAway(); mood = "drop"; }
                 else { beh = Shake(MyWeb, c); mood = "web-flex"; }
@@ -359,6 +364,25 @@ namespace DeskSpider
             stack.Push(Wrap(beh, 4, mood));
             M.Log("STARTLE " + mood + ": cursor " + (int)d + "px closing at " + (int)closing + "px/s (sensitivity " + startle.ToString("0.00") + ")");
             return true;
+        }
+
+        // a cellar spider's answer to danger: whirl round and round on its legs so fast it becomes a blur
+        IEnumerator Whirl()
+        {
+            State = "whirl";
+            float dur = M.R(2.5f, 5f); sp.WhirlT = dur;
+            float t = 0;
+            while (t < dur) { if (sp.Interrupted) { sp.WhirlT = 0; yield break; } if (MyWeb != null && M.Chance(g.Dt * 6)) g.FlexWeb(MyWeb, sp.U, 0.4f); t += g.Dt; yield return null; }
+            sp.WhirlT = 0;
+        }
+
+        // a house spider doesn't drop on a line: it sprints back into the mouth of its funnel and freezes there
+        IEnumerator Bolt(Web w)
+        {
+            State = "bolt";
+            if (V2.Dist(sp.Pos, w.Hub.P) > 12 * sp.S) { yield return GoNode(w.Hub, 260); if (sp.Interrupted) yield break; }
+            State = "hide";
+            yield return Still(M.R(2f, 5f));
         }
 
         IEnumerator Shake(Web w, V2 from)

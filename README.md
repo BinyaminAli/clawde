@@ -29,7 +29,7 @@ To also start it whenever you sign in:
 
 ## Update
 
-Right-click the spider and choose **Check for updates**, or run `%LOCALAPPDATA%\Clawde\update.ps1`. Updating keeps the spider's memory.
+Clawde updates itself. Each time it starts, the splash screen checks GitHub for a newer release. If there is one, it downloads and installs it into the install folder (so the update sticks), then restarts. No console window appears, and if you're offline it just starts as it is. You can still right-click → **Check for updates**, or run `%LOCALAPPDATA%\Clawde\update.ps1`. Updating keeps the spider's memory.
 
 **Saves:** the spider's life (growth, trust, eggs, children, journal, rival memories) is saved beside the app and carries on between runs and updates. To begin again from a tiny spiderling, right-click it and choose **Start over as** and pick a species. This can't be undone.
 
@@ -45,7 +45,7 @@ Right-click the spider and choose **Check for updates**, or run `%LOCALAPPDATA%\
 - **Webs:**
   - **Advanced** (default): a realistic orb with the hub set high, a dense hub mesh, a temporary scaffold spiral it eats as it lays the sticky one, and capture rows fitted to the gap. **Legacy** keeps the original design (right-click → Web style);
   - Verlet-physics silk that sags in rain and beads with dew;
-  - broken strands are re-laid in order: frame, then spokes, then spiral;
+  - broken strands are re-laid in order: frame, then spokes, then spiral, and then it hauls in the slack until the web is taut again;
   - silk ages: the glue dries and gathers dust, so an old web catches less and looks greyer. It eats and rebuilds tired webs at dusk.
 - **Hunting:**
   - feels a catch through the web, turns, rushes, bites and wraps;
@@ -55,8 +55,9 @@ Right-click the spider and choose **Check for updates**, or run `%LOCALAPPDATA%\
   - stalks flies that land on window edges and the taskbar.
 - **Species:**
   - **orb weaver** (Clawde): wheel-shaped orb webs;
-  - **cobweb spider**: a tangle of threads in a corner with a retreat at the top and sticky gumfoot lines anchored to the surface below;
-  - **jumping spider**: no web. Big front eyes; it watches your pointer, stalks resting flies and leaps onto flying ones.
+  - **house spider**: big and brown, with long hairy legs splayed wide and a low-slung body. It moves in fast dashes and dead stops. It spins a dense sheet web with a funnel retreat at one side, bolts back into the funnel when startled, and prowls at night;
+  - **daddy long-legs**: a tiny pale body on very long, thin legs, with a big, loose tangle web. When threatened it whirls on its web until it's a blur;
+  - **jumping spider**: no web. Big front eyes; it watches your pointer, stalks resting flies and leaps onto flying ones. To court, a male stops in front of the female and dances, side-stepping with his front legs waving. She either lets him in or pounces.
 
   **Adopt a spider** (right-click) brings one of another species to live alongside the family.
 - **Web variety:** no two orb webs are the same. Hub height, spoke count and mesh vary, tidy spiders spin finer meshes, young spiders spin small fine webs, and some webs have an open sector.
@@ -67,7 +68,11 @@ Right-click the spider and choose **Check for updates**, or run `%LOCALAPPDATA%\
 - **Ecology:**
   - day/night from your clock: rests in a retreat by day, moths at night;
   - rain storms send it to shelter under windows;
-  - it drinks dew in the morning.
+  - dew beads the web at dawn: drops glint in the low sun, heavy ones drip off, and it drinks them;
+  - weather moods: cold makes it sluggish and keeps it tucked in at home, and a strong wind stops it spinning or dangling and has it clinging to its hub. Warm evenings bring the moths out, and it waits keenly at the hub;
+  - a rare spider-hunting wasp (blue-black with orange wings) visits on warm, dry days. The spider freezes, faces it down or drops away.
+- **Moulting:** the cast skin is a little ragdoll. It hangs from its thread, swings in the breeze and can be batted with the pointer. Later the spider cuts it loose, and it tumbles down and lands in a heap.
+- **Eggs:** the mother guards a new sac for a while and warns off anything that comes near it, including your pointer, and she rushes back if something pokes at it. Spiderlings that stay in the family often float off on a silk thread to settle somewhere of their own.
 - **Choosing a site:** hungry spiders build bigger webs, and it prefers places where it has seen prey. It gives up on unproductive sites and wanders off to explore new ones.
 
 ## Layout

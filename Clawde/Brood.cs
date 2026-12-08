@@ -9,7 +9,7 @@ using SpiderShared;
 
 namespace DeskSpider
 {
-    class Spiderling { public V2 P, V, Home; public bool Flying, Gone; public float T; }
+    class Spiderling { public V2 P, V, Home, Dest; public bool Flying, Gone, Kid; public float T; }
 
     class EggSac
     {
@@ -86,6 +86,16 @@ namespace DeskSpider
                 foreach (var b in s.Babies)
                 {
                     if (b.Gone) continue; alive++; b.T += dt;
+                    if (b.Flying && b.Kid)
+                    {
+                        // the one that stays in the family: it rides the breeze to a spot of its own, then settles
+                        V2 to = b.Dest - b.P; float dl = to.Len;
+                        V2 want = to.Norm() * Math.Min(70, 20 + dl * 0.5f) + new V2(Wind * 0.3f, (float)Math.Sin(b.T * 1.3f) * 12);
+                        b.V += (want - b.V) * Math.Min(1, dt * 1.5f);
+                        b.P += b.V * dt;
+                        if (dl < 14 || b.T > 75) { b.Gone = true; AdoptKid(b.P); }
+                        continue;
+                    }
                     if (b.Flying)
                     {
                         b.V += new V2(M.R(-20, 20), M.R(-12, 8)) * dt;
@@ -108,7 +118,14 @@ namespace DeskSpider
                         if (!s.KidPicked && WantsKid)
                         {
                             // this one doesn't balloon off: it stays and becomes a spider of its own
-                            s.KidPicked = true; b.Gone = true; AdoptKid(b.P); Think("stay close, little one", 4);
+                            s.KidPicked = true;
+                            V2 dest; if (KidSettleSpot(b.P, out dest))
+                            {
+                                b.Kid = true; b.Flying = true; b.T = 0; b.Dest = dest; b.V = new V2(0, -40);
+                                M.Log("BROOD: one spiderling floats off on a silk thread to find a place of its own (" + (int)dest.X + "," + (int)dest.Y + ")");
+                                Think("off you go, little one", 4);
+                            }
+                            else { b.Gone = true; AdoptKid(b.P); Think("stay close, little one", 4); }
                             continue;
                         }
                         b.Flying = true; b.T = 0;
@@ -118,6 +135,25 @@ namespace DeskSpider
                 }
                 if (alive == 0 && s.BallT > 60) { if (s.T > s.HatchT + 900) Sacs.RemoveAt(si); }
             }
+        }
+
+        // somewhere to start out: the top of a window a fair way off (but not miles), clear of mum's web
+        bool KidSettleSpot(V2 from, out V2 dest)
+        {
+            dest = from;
+            if (M.Chance(0.25f)) return false;                     // some still settle right beside her
+            var cand = new List<V2>();
+            foreach (var s in World.Segs)
+            {
+                if (!s.Hz || s.N.Y > -0.5f || s.Len < 80) continue;      // the upward-facing top edge of a window
+                V2 p = s.At(M.R(s.A + 30, s.B - 30)); float d = V2.Dist(p, from);
+                if (d < 350 || d > 1300) continue;
+                if (p.X < World.V.L + 40 || p.X > World.V.R - 40 || p.Y < World.V.T + 40) continue;
+                cand.Add(p - new V2(0, 4));
+            }
+            if (cand.Count == 0) return false;
+            dest = cand[M.Rng.Next(cand.Count)];
+            return true;
         }
 
         void DrawBrood(uint sh)
@@ -144,6 +180,7 @@ namespace DeskSpider
                     Cv.Line(b.P + new V2(-1, -1), b.P + new V2(-3, -2 + w), cl, 0); Cv.Line(b.P + new V2(2, -1), b.P + new V2(4, -2 - w), cl, 0);
                     Cv.Line(b.P + new V2(-1, 1), b.P + new V2(-3, 2 - w), cl, 0); Cv.Line(b.P + new V2(2, 1), b.P + new V2(4, 2 + w), cl, 0);
                     if (b.Flying) Cv.Line(b.P, b.P + new V2(-b.V.X * 0.3f, -30), Canvas.Col(70, 236, 236, 242), 0);
+                    if (b.Kid) { Cv.Line(b.P, b.P + new V2(-b.V.X * 0.4f - 6, -42), Canvas.Col(110, 240, 240, 246), 0); Cv.Line(b.P, b.P + new V2(-b.V.X * 0.4f + 5, -38), Canvas.Col(80, 240, 240, 246), 0); }
                 }
             }
         }
@@ -191,7 +228,7 @@ namespace DeskSpider
             // guarding: not a statue. She stands over the sac, adds silk, turns to check around her, and goes
             // back to her web early if she is hungry or feels prey hit it.
             State = "guard";
-            t = 0; float guard = M.R(25, 45), next = M.R(3, 6);
+            t = 0; float guard = M.R(50, 100), next = M.R(3, 6), lungeAt = 0; bool warned = false;
             g.Track("guarding my eggs", () => State == "guard" || State == "tend-sac" ? t / guard : -1);
             var seg = g.NearestSeg(sp.Pos, 14);
             while (t < guard)
@@ -200,6 +237,14 @@ namespace DeskSpider
                 if (g.Energy < 40) { M.Log("BROOD: too hungry to keep guarding"); break; }
                 if (MyWeb != null && g.CaughtFresh(MyWeb) != null) { M.Log("BROOD: felt prey hit the web, leaving the sac"); break; }
                 sp.HasFocus = true; sp.Focus = sac.P;
+                // anything that comes too close to the eggs gets a threat display and a lunge
+                V2 threat; if (SacThreat(sac, 70, out threat))
+                {
+                    sp.Focus = threat; sp.Display = true;
+                    if (g.Time > lungeAt) { lungeAt = g.Time + M.R(0.9f, 1.6f); sp.LungeT = 0.25f; if (!warned) { warned = true; g.Think("stay away from my eggs!", 3); g.Journal.Count("defends"); M.Log("BROOD: warning something off the egg sac"); } }
+                    t += g.Dt; yield return null; continue;
+                }
+                sp.Display = false;
                 next -= g.Dt;
                 if (next <= 0)
                 {
@@ -223,8 +268,65 @@ namespace DeskSpider
                 }
                 t += g.Dt; yield return null;
             }
-            sp.HasFocus = false;
+            sp.HasFocus = false; sp.Display = false;
             M.Log("BROOD: leaving the sac to look after itself");
+        }
+
+        // the pointer resting near the sac, or a strange spider closing in on it
+        bool SacThreat(EggSac sac, float range, out V2 at)
+        {
+            at = g.CursorPos;
+            if (V2.Dist(g.CursorPos, sac.P) < range) return true;
+            foreach (var r in g.Rivals.Values)
+                if (r.Visible(g.Time) && !g.IsKin(r.Id) && V2.Dist(r.Pos, sac.P) < range + 60) { at = r.Pos; return true; }
+            return false;
+        }
+
+        float sacPokeT, defendCd;
+        // from the hub (or wherever she is), she notices trouble at a nearby sac and rushes over
+        bool SacAlarm()
+        {
+            if (Prio >= 3 || BuildingWeb != null || g.Time < defendCd || State == "guard" || State == "tend-sac" || State == "spin-sac") return false;
+            EggSac sac = null;
+            foreach (var s in g.Sacs) if (!s.Hatched && s.Build >= 1 && V2.Dist(s.P, sp.Pos) < 650) sac = s;
+            if (sac == null) { sacPokeT = 0; return false; }
+            V2 at;
+            if (!SacThreat(sac, 45, out at)) { sacPokeT = 0; return false; }
+            sacPokeT += 0.25f;
+            if (sacPokeT < 1) return false;
+            sacPokeT = 0; defendCd = g.Time + 25;
+            Cleanup(); stack.Clear(); waiting = false;
+            stack.Push(Wrap(DefendSac(sac), 3, "defend"));
+            M.Log("BROOD: something is at the egg sac, rushing over to defend it");
+            return true;
+        }
+
+        IEnumerator DefendSac(EggSac sac)
+        {
+            State = "defend-sac";
+            g.Think("my eggs!", 2);
+            if (V2.Dist(sp.Pos, sac.P) > 40 * sp.S)
+            {
+                var s = g.NearestSeg(sac.Anchor, 16);
+                if (s != null) { yield return GoSurf(s, M.Clamp(s.Along(sac.Anchor), s.A + 6, s.B - 6), 150); if (sp.Interrupted) yield break; }
+            }
+            g.Journal.Count("defends");
+            float t = 0, lungeAt = 0, calm = 0;
+            while (t < 12 && calm < 2.5f)
+            {
+                if (sp.Interrupted) break;
+                V2 at; bool th = SacThreat(sac, 110, out at);
+                calm = th ? 0 : calm + g.Dt;
+                if (th)
+                {
+                    sp.HasFocus = true; sp.Focus = at; sp.Display = true;
+                    if (g.Time > lungeAt && V2.Dist(at, sp.Pos) < 80 * sp.S) { lungeAt = g.Time + M.R(0.8f, 1.4f); sp.LungeT = 0.25f; }
+                }
+                else { sp.Display = false; sp.Focus = sac.P; }
+                t += g.Dt; yield return null;
+            }
+            sp.Display = false; sp.HasFocus = false;
+            if (calm >= 2.5f) { g.Think("that's better", 2); M.Log("BROOD: the sac is safe again"); }
         }
     }
 }

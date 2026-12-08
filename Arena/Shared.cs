@@ -38,11 +38,11 @@ namespace SpiderShared
         public static double FlySightRange = 200;     // flies are small
         public static double WebSightRange = 340;     // silk structures (any node) are easier to spot
         // predators (hub-owned)
-        public static double WaspIntervalMin = 150, WaspIntervalMax = 330;  // s between wasp visits
+        public static double WaspIntervalMin = 1200, WaspIntervalMax = 2700;  // s between spider-wasp visits (rare)
         public static double WaspLife = 80;           // s a wasp stays before leaving
         public static double WaspSpeed = 150, WaspHuntSpeed = 245;
         public static double WaspSight = 280;         // wasps hunt by motion: a still spider is only seen inside WaspNear
-        public static bool Wasps = false;             // natural wasp visits (off for now; the tray/debug can still summon one)
+        public static bool Wasps = true;              // natural spider-wasp visits: rare, warm dry daytime only
         public static double WaspNear = 45;
         public static double WaspFendChance = 0.55;   // a braced spider facing the wasp fends off the sting and bites back
         public static double WaspDamage = 18, WaspStaminaDrain = 35, WaspHealth = 30, WaspStingCooldown = 2.5;

@@ -379,9 +379,10 @@ namespace DeskSpider
         public bool Rope; public V2 RopeP; public IntPtr RopeH; public int RopeSide; public Node RopeNode; public float RopeLen; public int RopeMode;
         public bool RouteDrop; float settle, unsupported, anchorCheck, payoutExtra, time;
         public bool Interrupted; public Node LayFrom; public bool HasUp; public V2 UpOverride; public bool HasFocus; public V2 Focus;
-        public V2 GrabTarget; public bool Wiggle; public float PauseT; public bool ClimbBack, Balloon;
+        public V2 GrabTarget; public bool Wiggle; public float PauseT, WhirlT; public bool ClimbBack, Balloon;
 
-        public float H0 { get { return 10 * S; } }
+        public float H0 { get { return (G != null && G.IsHouse ? 6 : 10) * S; } }     // a house spider is slung low between high knees
+        float dashT, dashOn = 1;
         public V2 F { get { return U.Right() * Facing; } }
         public V2 Spin { get { return Pos - F * (19 * S); } }
         public V2 AbdC { get { return Pos - F * (10 * S); } }
@@ -393,7 +394,8 @@ namespace DeskSpider
             S = s;
             float[] hipF = { 6.5f, 5f, 3.5f, 2f }, restF = { 27, 12, -5, -19 };
             float[,] L = { { 15, 15, 13 }, { 12, 12, 10 }, { 11, 11, 9 }, { 14, 14, 13 } };
-            if (G != null && G.IsCobweb) L = new float[,] { { 19, 19, 16 }, { 14, 14, 12 }, { 11, 11, 9 }, { 17, 17, 15 } };     // long, thin legs
+            if (G != null && G.IsHouse) { L = new float[,] { { 21, 22, 19 }, { 18, 19, 16 }, { 17, 17, 15 }, { 22, 23, 20 } }; restF = new float[] { 40, 17, -12, -36 }; }   // long, hairy legs, spread wide
+            if (G != null && G.IsCellar) { L = new float[,] { { 34, 36, 30 }, { 27, 28, 24 }, { 23, 24, 20 }, { 30, 32, 27 } }; restF = new float[] { 40, 16, -10, -32 }; }   // absurdly long, hair-thin legs
             if (G != null && G.IsJumper) { L = new float[,] { { 9, 8, 6 }, { 8, 7, 5 }, { 8, 7, 5 }, { 10, 9, 7 } }; restF = new float[] { 15, 7, -3, -11 }; }   // short and stout
             for (int i = 0; i < 8; i++)
             {
@@ -497,7 +499,14 @@ namespace DeskSpider
                 Waypoint a = Route[RI], b = Route[RI + 1];
                 if (a.Drop) { BeginDrop(a); return; }
                 float len = LegLen(a, b);
-                if (PauseT > 0) PauseT -= dt; else RS += Speed * dt;   // PauseT: stopped dead mid-stride
+                // house spiders move in bursts: a fast dash, a dead stop, another dash
+                if (G != null && G.IsHouse && !Air && Mode == SMode.Walk)
+                {
+                    dashT -= dt;
+                    if (dashT <= 0) { if (dashOn > 0) { dashOn = 0; dashT = M.R(0.25f, 0.9f); } else { dashOn = 1; dashT = M.R(0.5f, 1.3f); } }
+                }
+                else dashOn = 1;
+                if (PauseT > 0) PauseT -= dt; else RS += Speed * dt * (G != null && G.IsHouse && !Air ? dashOn * 1.9f : 1);   // PauseT: stopped dead mid-stride
                 while (RS >= len)
                 {
                     RS -= len; RI++;
@@ -532,6 +541,7 @@ namespace DeskSpider
             if (Wiggle) target += F * ((float)Math.Sin(time * 25) * 1.5f * S);
             if (LungeT > 0) { LungeT -= dt; target += F * ((float)Math.Sin(Math.PI * Math.Max(0, LungeT) / 0.28f) * 9 * S); }
             if (Flinch > 0) { Flinch -= dt; target -= F * (Flinch * 8 * S); }
+            if (WhirlT > 0) { WhirlT -= dt; float wa = time * 48; target += (F * (float)Math.Cos(wa) + U * (float)Math.Sin(wa)) * (4 * S); }   // daddy long-legs' defence: a blur
             const float K = 480, C = 36;
             for (int i = 0; i < 3; i++)
             {
@@ -747,8 +757,9 @@ namespace DeskSpider
                 Leg L = Legs[i]; int side = L.Near ? -1 : 1;
                 if (L.Lost) { L.Planted = false; L.Stepping = false; L.Hip = Pos + F * L.HipF; L.Knee = L.Ankle = L.Tip = L.Foot = L.Hip + F * (2 * S) - U * (2 * S); continue; }
                 L.Hip = Pos + F * L.HipF + U * ((L.Near ? 0.5f : 1.5f) * S);
-                float fx = L.RestF + (L.Near ? 0 : 3 * S);
-                float uy = M.Lerp(-CurH, side * 15 * S, webMix);
+                bool house = G != null && G.IsHouse;
+                float fx = L.RestF + (L.Near ? 0 : (house ? 6 : 3) * S);
+                float uy = M.Lerp(-CurH, side * (house ? 24 : 15) * S, webMix);
                 fx *= M.Lerp(1, 0.9f, webMix);
                 V2 T = Pos + F * fx + U * uy + Vel * 0.06f;
                 float reach = L.L1 + L.L2 + L.L3 * 0.85f;
@@ -759,7 +770,7 @@ namespace DeskSpider
                     if (!L.Tgt.Valid()) L.Stepping = false;
                     else
                     {
-                        L.T += dt / 0.11f;
+                        L.T += dt / (G != null && G.IsHouse ? 0.07f : 0.11f);
                         V2 to = L.Tgt.Pos(); float e = M.Smooth(L.T);
                         L.Foot = V2.Lerp(L.From, to, e) + U * ((float)Math.Sin(Math.PI * Math.Min(1, L.T)) * 5 * S);
                         if (L.T >= 1) { L.Stepping = false; L.Planted = true; L.At = L.Tgt; L.Foot = to; }
@@ -781,7 +792,7 @@ namespace DeskSpider
                 {
                     float dFoot = L.Planted ? V2.Dist(L.Foot, T) : 999;
                     float dHip = V2.Dist(L.Foot, L.Hip);
-                    bool need = !L.Planted || dFoot > 14 * S || dHip > reach * 0.97f;
+                    bool need = !L.Planted || dFoot > (G != null && G.IsHouse ? 24 : 14) * S || dHip > reach * 0.97f;
                     bool urgent = L.Planted && dHip > reach;
                     int g = Group(i);
                     bool otherBusy = g == 0 ? g1 : g0;
@@ -850,15 +861,44 @@ namespace DeskSpider
                 }
             float s = S;
             if (G != null && G.IsJumper) { DrawJumperBody(c, col, dim, halo); return; }
-            if (G != null && G.IsCobweb)
+            if (G != null && G.IsHouse)
             {
-                // a small head and a high, glossy, globular abdomen with a pale band
-                c.Ellipse(Pos + F * (3.5f * s), F, U, 4 * s, 3.4f * s, 12, col, halo);
-                c.Ellipse(AbdC, F, U, 8.5f * s, 8.5f * s, 20, col, halo);
-                c.Line(AbdC + F * (5 * s) + U * (2 * s), AbdC - F * (4 * s) + U * (3 * s), dim, 0);
-                c.Dot(AbdC + F * (2 * s) - U * (3.5f * s), Canvas.Col(200, 255, 255, 255), 0);          // shine
-                c.Dot(Pos + F * (6.5f * s) + U * (1.1f * s), col, 0); c.Dot(Pos + F * (6.5f * s) - U * (1.1f * s), col, 0);
+                // house spider: long low body, two dark bands down the head, a mottled chevron abdomen, hairy legs
+                uint dk = Canvas.Col(255, 60, 40, 28);
+                foreach (var L in Legs)
+                {
+                    if (L.Lost) continue;
+                    V2[] seg = { L.Hip, L.Knee, L.Ankle, L.Tip };
+                    for (int k = 0; k < 3; k++) for (float u = 0.3f; u < 0.95f; u += 0.3f)
+                    {
+                        V2 p = V2.Lerp(seg[k], seg[k + 1], u), dd = (seg[k + 1] - seg[k]).Norm(), nn = dd.Right();
+                        c.Line(p, p + nn * (1.6f * s) + dd * (1.2f * s), L.Near ? col : dim, 0);        // bristles
+                    }
+                }
+                V2 hd = Pos + F * (4 * s);
+                c.Ellipse(hd, F, U, 6 * s, 4.4f * s, 14, col, halo);
+                c.Line(hd + F * (4 * s) + U * (1.6f * s), hd - F * (4.5f * s) + U * (1.8f * s), dk, 0);
+                c.Line(hd + F * (4 * s) - U * (1.6f * s), hd - F * (4.5f * s) - U * (1.8f * s), dk, 0);
+                V2 hb = Pos - F * (11 * s);
+                c.Ellipse(hb, F, U, 10 * s, 5.8f * s, 18, col, halo);
+                c.Line(hb + F * (7 * s), hb - F * (8 * s), dk, 0);
+                for (int k = 0; k < 4; k++) { V2 q = hb + F * ((4 - k * 3.2f) * s); c.Line(q - F * (1.5f * s) + U * (3 * s), q, dk, 0); c.Line(q - F * (1.5f * s) - U * (3 * s), q, dk, 0); }
+                c.Line(hd + F * (6 * s) + U * (0.8f * s), hd + F * (9 * s) + U * (1.8f * s), col, halo);       // palps
+                c.Line(hd + F * (6 * s) - U * (0.8f * s), hd + F * (9 * s) - U * (1.8f * s), col, halo);
                 c.Line(Spin, Spin + F * (1.5f * s), col, halo);
+                return;
+            }
+            if (G != null && G.IsCellar)
+            {
+                // daddy long-legs: a tiny round head, a slim cylindrical abdomen, pale knees on the long thin legs
+                uint knee = Canvas.Col(230, 250, 244, 228), dk = Canvas.Col(200, 110, 90, 70);
+                foreach (var L in Legs) if (!L.Lost) { c.Dot(L.Knee, knee, 0); c.Dot(L.Ankle, knee, 0); }
+                c.Ellipse(Pos + F * (2.5f * s), F, U, 3.2f * s, 3 * s, 12, col, halo);
+                c.Dot(Pos + F * (2.5f * s), dk, 0);
+                V2 hb = Pos - F * (8 * s);
+                c.Ellipse(hb, F, U, 7.5f * s, 2.8f * s, 14, col, halo);
+                c.Line(hb + F * (4 * s), hb - F * (4 * s), dk, 0);
+                c.Line(Spin, Spin + F * (1 * s), col, halo);
                 return;
             }
             c.Ellipse(Pos + F * (4 * s), F, U, 5 * s, 4 * s, 12, col, halo);
@@ -1097,7 +1137,7 @@ namespace DeskSpider
         Stack<IEnumerator> stack = new Stack<IEnumerator>();
         bool waiting = true, goOk;
         public Web MyWeb, BuildingWeb;
-        public bool ForceBuild, askedBuild, ForceBalloon; float balloonCd = 400; public string State = "init";
+        public bool ForceBuild, askedBuild, ForceBalloon; float balloonCd = 400; int weatherWaits; public string State = "init";
 
         public Brain(Game game, Spider s) { g = game; sp = s; }
 
@@ -1268,6 +1308,16 @@ namespace DeskSpider
                     ForceBalloon = false; balloonCd = g.Time + M.R(600, 1500);
                     yield return Balloon(); continue;
                 }
+                if ((g.Chill > 0.7f || g.Windy) && weatherWaits < 6 && !g.IsCobweb)
+                {
+                    // too cold or too blustery to spin: tuck in somewhere and wait for it to pass
+                    weatherWaits++;
+                    State = g.Windy ? "wait-wind" : "huddle";
+                    if (weatherWaits == 1) M.Log("WEATHER: " + (g.Windy ? "too windy" : "too cold") + " to spin a web, waiting");
+                    yield return Still(M.R(15, 30));
+                    continue;
+                }
+                weatherWaits = 0;
                 if (wanders >= 1 || M.Chance(g.Light > 0.7f ? 0.35f : 0.85f))
                 {
                     var w = g.FindSite(sp, wanders >= 3);
@@ -1498,7 +1548,7 @@ namespace DeskSpider
             yield return GoNode(w.Hub, 60);
             if (!goOk) { if (!Usable(w)) MyWeb = null; yield break; }
             if (M.Chance(0.3f)) g.Think(g.Energy < 50 ? "so hungry..." : "waiting for flies");
-            float t = 0, leave = M.R(8, 22) * (1.5f - g.Restless);
+            float t = 0, leave = M.R(8, 22) * (1.5f - g.Restless) * g.HubStay;
             while (true)
             {
                 if (!Usable(w)) { MyWeb = null; sp.HasUp = false; yield break; }
@@ -1686,7 +1736,7 @@ namespace DeskSpider
             {
                 Spring b = cur != null ? RepairFrom(w, cur) : null;     // keep going outward from a node just re-laid
                 if (b == null) b = FindRepair(w);
-                if (b == null) { if (fixes > 0) M.Log("re-spun " + fixes + " strands"); yield break; }
+                if (b == null) { if (fixes > 0) { M.Log("re-spun " + fixes + " strands"); yield return Tighten(w); } yield break; }
                 b.Repaired = true;
                 var anch = g.AnchoredSet(); V2 sh = Shift(w);
                 Node a = b.A, c = b.B;
@@ -2111,7 +2161,7 @@ namespace DeskSpider
             UpdateFlies(dt);
             Sp.Update(dt);
             if (FlyStream > 0) { flyStreamAcc += dt * FlyStream / 60f; if (flyStreamAcc >= 1) { int n = (int)flyStreamAcc; flyStreamAcc -= n; ReleaseFlies(n); } }
-            Sp.UpdateShed(dt); UpdateHusks(dt); UpdateGrowth(dt); UpdateBrood(dt); UpdateMale(dt);
+            Sp.UpdateShed(dt); UpdateHusks(dt); UpdateGrowth(dt); UpdateBrood(dt); UpdateMale(dt); UpdateWeatherMood(dt); UpdateDrips(dt);
             Br.Update(dt);
             NetUpdate(dt);
 #if !MAC
@@ -2624,10 +2674,10 @@ namespace DeskSpider
                     for (int j = 0; j < segs.Count; j++)
                     {
                         Seg f = segs[j]; if (!f.Hz || f.N.Y > 0) continue;
-                        float D = f.C - h.C; if (D < 70 || D > 240) continue;
+                        float D = f.C - h.C; if (D < 70 || D > (IsCobweb ? 420 : 240)) continue;
                         float lo = Math.Max(h.A, f.A) + 4, hi = Math.Min(h.B, f.B) - 4;
                         if (hi - lo < 100) continue;
-                        float hw = Math.Min((hi - lo) / 2, Math.Min(D * 0.65f, 150));
+                        float hw = Math.Min((hi - lo) / 2, Math.Min(D * 0.65f, IsCobweb ? 260 : 150));
                         float cx = M.R(lo + hw, hi - hw);
                         var poly = new V2[] { new V2(cx - hw, h.C), new V2(cx + hw, h.C), new V2(cx + hw, f.C), new V2(cx - hw, f.C) };
                         if (!RegionFree(poly)) continue;
@@ -2903,7 +2953,7 @@ namespace DeskSpider
                     for (int i = 0; i + 1 < Math.Min(w.DecoN, w.Deco.Count); i += 2) Cv.Line(w.Hub.P + w.Deco[i], w.Hub.P + w.Deco[i + 1], cSilk, sh);
             if (Gossamer > 0 && !Cv.Halo) DrawGossamer(sh);
             if (!Cv.Halo) DrawBrood(sh);
-            if (!Cv.Halo) DrawHusks();
+            if (!Cv.Halo) { DrawHusks(); DrawDrips(); }
             foreach (var f in Flies) DrawFly(f, sh, hh);
             if (!Cv.Halo) DrawSkins();
             DrawMale(sh, hh);
@@ -3006,13 +3056,13 @@ namespace DeskSpider
             Game.ArgChild = Array.IndexOf(args, "--child") >= 0;
             Game.ArgColor = Array.IndexOf(args, "--color") >= 0;
             if (!Game.ArgColor && Game.ArgSpecies != null) rgb = Game.SpeciesColor(Game.ArgSpecies);
-            bool reset = Array.IndexOf(args, "--reset") >= 0;
+            bool reset = Array.IndexOf(args, "--reset") >= 0, updated = Array.IndexOf(args, "--updated") >= 0;
             var safe = new StringBuilder(); foreach (char c in name) safe.Append(char.IsLetterOrDigit(c) ? c : '_');
             M.LogName = "clawde_" + safe + ".log";
             bool created;
             using (var mtx = new Mutex(true, "Clawde_" + safe, out created))
             {
-                if (!created && reset)                      // the old spider is closing to make way for the new one
+                if (!created && (reset || updated))          // the old spider is closing to make way for the new one
                 {
                     try { created = mtx.WaitOne(15000); } catch (AbandonedMutexException) { created = true; }
                 }
@@ -3037,7 +3087,11 @@ namespace DeskSpider
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.ThreadException += delegate (object s, ThreadExceptionEventArgs e) { M.Log(e.Exception.ToString()); };
-                if (Array.IndexOf(args, "--nosplash") < 0) { var splash = new Splash(rgb); splash.Show(); }
+                bool showSplash = Array.IndexOf(args, "--nosplash") < 0 || updated;
+                if (showSplash) { var splash = new Splash(rgb); splash.Show(); }
+                if (updated) Splash.Status = "updated!";
+                // a release build checks for a newer one while the splash plays (never the family's children or test profiles)
+                if (!Game.ArgChild && Plat.Profile == null && !updated && Array.IndexOf(args, "--noupdate") < 0 && Updater.Run(args)) return;
                 var g = new Game(); g.Name = name; g.Rgb = rgb;
                 g.Start();
                 Application.Run(g.Form);

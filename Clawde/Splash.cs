@@ -18,6 +18,8 @@ namespace DeskSpider
         readonly float k;                 // DPI scale
         readonly string build;
         const float Total = 3.2f;
+        public static volatile bool Hold;            // the updater keeps the card up while it works
+        public static volatile string Status;        // and says what it is doing
 
         public Splash(int[] rgb)
         {
@@ -39,6 +41,7 @@ namespace DeskSpider
             timer.Tick += delegate
             {
                 float t = T;
+                if (Hold && t > Total - 0.5f) { t0 = DateTime.Now.AddSeconds(-(Total - 0.5f)); t = Total - 0.5f; }
                 Opacity = t < 0.3f ? t / 0.3f : t > Total - 0.45f ? Math.Max(0, (Total - t) / 0.45f) : 1;
                 if (t >= Total) { timer.Stop(); Close(); return; }
                 SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0013);   // stay above the desktop overlay, without taking focus
@@ -110,11 +113,12 @@ namespace DeskSpider
                 if (build != "") g.DrawString("build " + build, f3, b3, tx, h - 30 * k);
             }
             // thin progress thread along the bottom
-            using (var pb = new Pen(Color.FromArgb(160, accent), 2f * k)) g.DrawLine(pb, 0, h - 2 * k, w * Math.Min(1, t / (Total - 0.4f)), h - 2 * k);
+            using (var pb = new Pen(Color.FromArgb(160, accent), 2f * k)) g.DrawLine(pb, 0, h - 2 * k, w * (Hold ? (float)(0.5 + 0.4 * Math.Sin((DateTime.Now - DateTime.Today).TotalSeconds * 2)) : Math.Min(1, t / (Total - 0.4f))), h - 2 * k);
         }
 
         static string StatusText(float t)
         {
+            var s = Status; if (s != null) return s;
             return t < 0.8f ? "finding a corner" : t < 1.7f ? "spinning the web" : t < 2.5f ? "waiting for flies" : "off it goes";
         }
 

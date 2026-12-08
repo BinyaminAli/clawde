@@ -18,11 +18,15 @@ namespace DeskSpider
         public static string ArgSpecies; public static bool ArgColor; bool savedRgb;
         public string Species = "orb";
         public bool IsJumper { get { return Species == "jumper"; } }
-        public bool IsCobweb { get { return Species == "cobweb"; } }
-        public static readonly string[] SpeciesIds = { "orb", "cobweb", "jumper" };
-        public static string SpeciesName(string s) { return s == "cobweb" ? "cobweb spider" : s == "jumper" ? "jumping spider" : "orb weaver"; }
-        public static int[] SpeciesColor(string s) { return s == "cobweb" ? new[] { 150, 92, 70 } : s == "jumper" ? new[] { 120, 124, 138 } : new[] { 217, 119, 87 }; }
-        public static string NormSpecies(string s) { return s == "cobweb" || s == "jumper" ? s : "orb"; }
+        // "cobweb" is the id kept from older saves: it is the big house spider (a funnel weaver with a dense sheet web)
+        public bool IsCobweb { get { return Species == "cobweb" || Species == "cellar"; } }   // no orb: a sheet or tangle
+        public bool IsHouse { get { return Species == "cobweb"; } }
+        public bool IsCellar { get { return Species == "cellar"; } }
+        public static readonly string[] SpeciesIds = { "orb", "cobweb", "cellar", "jumper" };
+        public static string SpeciesName(string s) { return s == "cobweb" ? "house spider" : s == "cellar" ? "daddy long-legs" : s == "jumper" ? "jumping spider" : "orb weaver"; }
+        public static int[] SpeciesColor(string s) { return s == "cobweb" ? new[] { 128, 92, 64 } : s == "cellar" ? new[] { 214, 196, 160 } : s == "jumper" ? new[] { 120, 124, 138 } : new[] { 217, 119, 87 }; }
+        public static string NormSpecies(string s) { return s == "cobweb" || s == "jumper" || s == "cellar" ? s : "orb"; }
+        public float SpeciesSize { get { return IsHouse ? 1.2f : IsCellar ? 0.85f : 1f; } }
 
         // household spiders of another kind that the user brought in (they live alongside the family, never fight)
         public HashSet<string> Adopted = new HashSet<string>();
@@ -105,6 +109,7 @@ namespace DeskSpider
                 if (g.Gravid >= 1 && g.Energy > 40) { yield return LayEggs(); continue; }
                 if (ForceBuild) { ForceBuild = false; g.Think("I don't do webs"); }
                 if (sp.Mode != SMode.Walk) continue;
+                if (g.JumperSuitor) { yield return WatchMale(); continue; }
                 var pf = JumpTarget(480);
                 if (pf != null)
                 {
@@ -224,7 +229,8 @@ namespace DeskSpider
             bool keep = LegacyWebs; LegacyWebs = false;
             var w = MakeWebAdvanced(V, vh, vs, surf, eh, es, hub0);
             LegacyWebs = keep;
-            w.Tangle = true; w.Advanced = true; w.Variant = "tangle";
+            bool house = IsHouse;
+            w.Tangle = true; w.Advanced = true; w.Variant = house ? "sheet" : "tangle";
             // keep only the frame and the anchor points on it
             var frame = new HashSet<Spring>(); foreach (var l in w.Frame) if (l != null) foreach (var s in l) frame.Add(s);
             var anchors = new List<Node>();
@@ -240,6 +246,9 @@ namespace DeskSpider
             float hgt = bot - top;
             // the retreat: high up, toward the corner with the most cover
             V2 hp = new V2(hub0.X, top + Math.Min(40, hgt * 0.22f));
+            // a house spider's sheet lies across the lower part of the space, with its funnel retreat tucked into a side
+            float sheetY = top + hgt * 0.62f, sheetH = Math.Max(16, hgt * 0.16f);
+            if (house) { bool left = hub0.X - lft < rgt - hub0.X; hp = new V2(left ? lft + 14 : rgt - 14, sheetY - 6); }
             if (!InPoly(V, hp)) hp = hub0;
             w.Hub = w.AddNode(hp);
             var upper = new List<Node>(anchors); upper.Sort((a, b) => V2.Dist(a.P, hp).CompareTo(V2.Dist(b.P, hp)));
@@ -255,17 +264,30 @@ namespace DeskSpider
             // the tangle
             var pool = new List<Node>(anchors); pool.Add(w.Hub);
             var inner = new List<Node> { w.Hub };
-            float band = top + hgt * 0.7f;
-            int want = (int)M.Clamp((rgt - lft) * hgt / 2600f, 8, 22), tries = 0;
-            while (w.Chords.Count < want && tries++ < 600)
+            float band = IsCellar ? bot : top + hgt * 0.7f;
+            float area = (rgt - lft) * hgt;
+            // house spider: a dense, roughly level sheet; daddy long-legs: a big, loose, sprawling tangle
+            int want = house ? (int)M.Clamp(area / 900f, 30, 60) : IsCellar ? (int)M.Clamp(area / 1800f, 18, 40) : (int)M.Clamp(area / 2600f, 8, 22), tries = 0;
+            float minL = house ? 18 : 40, maxL = house ? 240 : IsCellar ? 380 : 260, crowd = house ? 8 : IsCellar ? 14 : 16;
+            int scaffold = 0;
+            while (w.Chords.Count < want && tries++ < 3000)
             {
                 Node a = pool[M.Rng.Next(pool.Count)], b = pool[M.Rng.Next(pool.Count)];
                 if (a == b) continue;
                 float d = V2.Dist(a.P, b.P);
-                if (d < 40 || d > 260) continue;
+                if (d < minL || d > maxL) continue;
                 V2 mp = V2.Lerp(a.P, b.P, M.R(0.3f, 0.7f));
-                if (mp.Y > band || !InPoly(V, mp)) continue;
-                bool crowded = false; foreach (var n in inner) if (V2.Dist(n.P, mp) < 16) crowded = true;
+                if (house)
+                {
+                    // threads that cross the sheet's level are tied where they cross it, seeding the mesh
+                    if ((a.P.Y - sheetY) * (b.P.Y - sheetY) < 0)
+                        mp = V2.Lerp(a.P, b.P, M.Clamp((sheetY + M.R(-0.5f, 0.5f) * sheetH - a.P.Y) / (b.P.Y - a.P.Y), 0.12f, 0.88f));
+                    bool inSheet = Math.Abs(mp.Y - sheetY) < sheetH;
+                    if (!inSheet) { if (scaffold >= 8 || mp.Y > sheetY) continue; scaffold++; }   // a few scaffold threads above it
+                }
+                else if (mp.Y > band) continue;
+                if (!InPoly(V, mp)) continue;
+                bool crowded = false; foreach (var n in inner) if (V2.Dist(n.P, mp) < crowd) crowded = true;
                 if (crowded) continue;
                 if (a.Pinned && b.Pinned && (a.Hwnd == b.Hwnd && a.Side == b.Side)) continue;   // a thread along a surface is no use
                 var m2 = w.AddNode(mp);
@@ -278,7 +300,7 @@ namespace DeskSpider
             inner.Sort((a, b) => b.P.Y.CompareTo(a.P.Y));
             foreach (var n in inner)
             {
-                if (w.Gumfoot.Count >= 10) break;
+                if (w.Gumfoot.Count >= 10 || house || IsCellar) break;
                 Seg best = null; float bd = 320;
                 foreach (var sg in World.Segs)
                 {
@@ -293,7 +315,7 @@ namespace DeskSpider
                 var gs = w.AddSpring(n, foot, 2); w.Gumfoot.Add(gs); w.Spiral.Add(gs);
             }
             w.HubLoops.AddRange(w.HubLines);                            // so a broken retreat line is mended too
-            if (Debug) M.Log("WEB design: tangle, " + w.HubLines.Count + " retreat lines, " + w.Chords.Count + " threads, " + w.Gumfoot.Count + " gumfoot lines");
+            if (Debug) M.Log("WEB design: " + w.Variant + ", " + w.HubLines.Count + " retreat lines, " + w.Chords.Count + " threads, " + w.Gumfoot.Count + " gumfoot lines");
             return w;
         }
     }

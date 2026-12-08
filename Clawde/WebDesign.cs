@@ -329,9 +329,45 @@ namespace DeskSpider
                     if (sp.Interrupted) yield break;
                     done++;
                 }
+            yield return Tighten(w);
             M.Log("REPAIR: done, the web is whole again");
             g.Journal.Count("repairs");
             g.Think("good as new");
+        }
+
+        // After a repair the old strands around the damage are still sagging, and new strands were tied at the sagged
+        // length. A spider takes up that slack: it hauls on the lines until every strand is pulled back to the length
+        // it had in the finished web. Done gradually, so the web visibly draws taut rather than snapping.
+        public IEnumerator Tighten(Web w)
+        {
+            if (w == null || !Usable(w)) yield break;
+            V2 sh = Shift(w);
+            var todo = new List<Spring>(); var from = new List<float>(); var to = new List<float>();
+            foreach (var s in w.Springs)
+            {
+                if (!s.Active || s.Kind == 3) continue;
+                if (!(s.A.HasHome || s.A.Pinned) || !(s.B.HasHome || s.B.Pinned)) continue;
+                V2 a = s.A.Pinned ? s.A.P : s.A.Home + sh, b = s.B.Pinned ? s.B.P : s.B.Home + sh;
+                float target = V2.Dist(a, b) * (s.Kind == 2 ? 0.995f : 0.975f);
+                if (target < 0.5f || s.Rest <= target + 0.3f) continue;
+                todo.Add(s); from.Add(s.Rest); to.Add(target);
+            }
+            if (todo.Count == 0) yield break;
+            State = "tighten";
+            M.Log("REPAIR: taking up the slack in " + todo.Count + " strands");
+            if (w.Hub != null) { yield return GoNode(w.Hub, 70); if (sp.Interrupted) yield break; }
+            float t = 0, dur = 1.6f;
+            while (t < dur)
+            {
+                if (sp.Interrupted || !Usable(w)) yield break;
+                float k = t / dur; k = k * k * (3 - 2 * k);
+                for (int i = 0; i < todo.Count; i++) if (todo[i].Active) todo[i].Rest = from[i] + (to[i] - from[i]) * k;
+                sp.Wiggle = true;                                       // hauling in line
+                t += g.Dt; yield return null;
+            }
+            for (int i = 0; i < todo.Count; i++) if (todo[i].Active) todo[i].Rest = to[i];
+            sp.Wiggle = false;
+            g.FlexWeb(w, sp.U, 0.5f);
         }
 
         IEnumerator Relay(Web w, List<Spring> list, int idx)
@@ -355,7 +391,7 @@ namespace DeskSpider
             if (sp.Interrupted) yield break;
             if (restore) c.RestoredT = g.Time;
             var ns = w.AddSpring(a, c, b.Kind);
-            w.Activate(ns, b.Kind == 2 ? 1.02f : 0.97f);
+            w.Activate(ns, b.Kind == 2 ? 1.0f : 0.97f);
             b.Repaired = true; list[idx] = ns;
             g.RebuildActiveNow();
         }

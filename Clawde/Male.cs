@@ -29,15 +29,18 @@ namespace DeskSpider
         }
         string MateBlocker()
         {
+            if (Rain > 0.1f) return "the rain stops";
+            if (Br.Moulting || Br.State == "harden") return "she has finished moulting";
+            if (IsJumper) return Sp.Mode == SMode.Walk ? null : "she is back on her feet";
             var w = Br.MyWeb;
             if (w == null || !w.Complete || !Br.Usable(w)) return "she has finished a web";
-            if (Rain > 0.1f) return "the rain stops";
             if (Br.Moulting || Br.State == "harden") return "she has finished moulting";
             return null;
         }
 
         bool CanSpawnMale()
         {
+            if (IsJumper) return Rain <= 0.1f && Sp.Mode == SMode.Walk && g_NearSeg() != null && !Br.Moulting && (mForce || (Stage >= AdultStage - 1 && SacsLeft <= 0 && Gravid <= 0.01f));
             var w = Br.MyWeb;
             if (w == null || !w.Complete || !Br.Usable(w) || Rain > 0.1f) return false;
             return mForce || (Stage >= AdultStage - 1 && SacsLeft <= 0 && Gravid <= 0.01f);   // subadult females already draw suitors
@@ -46,14 +49,15 @@ namespace DeskSpider
         void SpawnMale()
         {
             var w = Br.MyWeb; RC pm = World.Mons[0];
-            foreach (var m in World.Mons) if (m.Contains((int)w.Hub.P.X, (int)w.Hub.P.Y)) pm = m;
-            float side = M.Chance(0.5f) ? 1 : -1, x = w.Hub.P.X + side * M.R(350, 800);
-            if (x < pm.L + 30 || x > pm.R - 30) x = w.Hub.P.X - side * M.R(350, 800);
+            V2 her = IsJumper || w == null ? Sp.Pos : w.Hub.P;
+            foreach (var m in World.Mons) if (m.Contains((int)her.X, (int)her.Y)) pm = m;
+            float side = M.Chance(0.5f) ? 1 : -1, x = her.X + side * M.R(350, 800);
+            if (x < pm.L + 30 || x > pm.R - 30) x = her.X - side * M.R(350, 800);
             x = M.Clamp(x, pm.L + 30, pm.R - 30);
             Male = new Spider(this, BodyScale * 0.7f, new V2(x, pm.T + 20));
             Male.Mode = SMode.Fall; Male.Rope = true; Male.RopeP = new V2(x, pm.T); Male.RopeH = IntPtr.Zero; Male.RopeSide = 10; Male.RopeLen = 15; Male.RopeMode = 1;
             ms = MApproach; mt = 0; mTries = 0; mDecided = false; mTarget = null; mInvited = mForce; mForce = false; mInviteT = -1;
-            M.Log("MATE: a male abseils down, following the scent of her silk"); Think("a visitor?");
+            M.Log(IsJumper ? "MATE: a male jumping spider drops in, he has spotted her" : "MATE: a male abseils down, following the scent of her silk"); Think("a visitor?");
         }
 
         void MaleGo(Node n, float speed)
@@ -110,6 +114,7 @@ namespace DeskSpider
                 return;
             }
             Male.Update(dt); mt += dt;
+            if (IsJumper) { UpdateJumperMale(dt); return; }
             var w = Br.MyWeb;
             if (ms < MFlee && (w == null || !Br.Usable(w))) { M.Log("MATE: her web is gone, the male wanders off"); MaleLeave(); }
             switch (ms)
@@ -189,7 +194,92 @@ namespace DeskSpider
 
         void DrawMale(uint sh, uint hh)
         {
-            if (Male != null) Male.Draw(Cv, cMale, cMaleDim, hh, cSilk, sh);
+            if (Male == null) return;
+            if (IsJumper) Male.Draw(Cv, Canvas.Col(255, 38, 36, 44), Canvas.Col(150, 38, 36, 44), hh, cSilk, sh);   // jumper males: near-black
+            else Male.Draw(Cv, cMale, cMaleDim, hh, cSilk, sh);
+        }
+
+        Seg g_NearSeg() { return NearestSeg(Sp.Pos, 20); }
+
+        // ---- jumping spiders court by sight, not by touch: the male stops a few body lengths away, in full view,
+        // and dances - side-steps back and forth with his front legs raised and waving. She watches; if she likes it
+        // she stays put and lets him come close. If not, she pounces.
+        public bool MaleDancing { get { return IsJumper && Male != null && ms == MCourt; } }
+        public bool JumperSuitor { get { return IsJumper && Male != null && ms < MFlee && Male.Mode == SMode.Walk && V2.Dist(Male.Pos, Sp.Pos) < 340; } }
+        Seg mSeg; float mStepT, mStepDir = 1;
+        void JumperMaleGoNear(float gap)
+        {
+            mSeg = NearestSeg(Sp.Pos, 20); if (mSeg == null) { MaleLeave(); return; }
+            float here = mSeg.Along(Sp.Pos), side = Male.Pos.X < Sp.Pos.X ? -1 : 1;
+            float a = M.Clamp(here + side * gap, mSeg.A + 6, mSeg.B - 6);
+            if (Math.Abs(a - here) < gap * 0.5f) a = M.Clamp(here - side * gap, mSeg.A + 6, mSeg.B - 6);
+            var r = Plan(Male, null, mSeg.Hwnd, mSeg.Side, mSeg.At(a));
+            if (r != null) Male.SetRoute(r, gap > 30 ? 85 : 35, false);
+            mTries++;
+        }
+
+        void UpdateJumperMale(float dt)
+        {
+            switch (ms)
+            {
+                case MApproach:
+                    if (Male.Mode != SMode.Walk) break;
+                    if (mSeg == null || mTries == 0) { JumperMaleGoNear(70 * Sp.S); break; }
+                    if (Male.RouteDone)
+                    {
+                        if (V2.Dist(Male.Pos, Sp.Pos) < 110 * Sp.S) { ms = MCourt; mt = 0; mDecideT = M.R(10, 18); mStepT = 0; Track("courtship dance", () => Male != null && ms == MCourt && !mDecided ? mt / mDecideT : -1); M.Log("MATE: the male stops in front of her and starts to dance"); }
+                        else if (mTries > 5 || mt > 120) { M.Log("MATE: the male can't reach her"); MaleLeave(); }
+                        else JumperMaleGoNear(70 * Sp.S);
+                    }
+                    break;
+                case MCourt:
+                    Male.HasFocus = true; Male.Focus = Sp.Pos;
+                    Male.Wiggle = true;                                        // front legs up and waving
+                    mStepT -= dt;
+                    if (mStepT <= 0 && Male.RouteDone && mSeg != null)
+                    {
+                        // the zig-zag: quick little side-steps, pausing between them
+                        mStepT = M.R(0.5f, 0.9f); mStepDir = -mStepDir;
+                        float here = mSeg.Along(Male.Pos), to = M.Clamp(here + mStepDir * M.R(6, 12) * Sp.S, mSeg.A + 4, mSeg.B - 4);
+                        var r = Plan(Male, null, mSeg.Hwnd, mSeg.Side, mSeg.At(to)); if (r != null) Male.SetRoute(r, 60, false);
+                    }
+                    if (!mDecided && mt > mDecideT)
+                    {
+                        if (Br.State != "watch-male") { if (mt > (mInvited ? 90 : 40)) { M.Log("MATE: she isn't watching; the male gives up"); MaleLeave(); } break; }
+                        mDecided = true;
+                        bool receptive = mInvited ? Energy > 20 : (Energy > 40 && SacsLeft <= 0 && !M.Chance(0.25f));
+                        if (!receptive) { Think("no!"); M.Log("MATE: she isn't impressed and pounces at him"); MaleLeave(); Br.ChaseMale(); }
+                        else
+                        {
+                            M.Log("MATE: she crouches low and stays still; the male creeps up to her");
+                            ms = MEnter; mt = 0; mTries = 0; Male.Wiggle = false;
+                            var r = Plan(Male, null, mSeg.Hwnd, mSeg.Side, mSeg.At(M.Clamp(mSeg.Along(Sp.Pos) + (Male.Pos.X < Sp.Pos.X ? -8 : 8) * Sp.S, mSeg.A + 4, mSeg.B - 4)));
+                            if (r != null) Male.SetRoute(r, 30, false);
+                        }
+                    }
+                    break;
+                case MEnter:
+                    Male.HasFocus = true; Male.Focus = Sp.Pos;
+                    if (V2.Dist(Male.Pos, Sp.Pos) < 24 * Sp.S) { ms = MMate; mt = 0; M.Log("MATE: mating"); Track("mating", () => Male != null && ms == MMate ? mt / 18f : -1); }
+                    else if (Male.RouteDone) { if (mTries > 3 || mt > 40) MaleLeave(); else JumperMaleGoNear(6 * Sp.S); }
+                    break;
+                case MMate:
+                    Male.Wiggle = ((int)(mt * 3)) % 2 == 0;
+                    if (mt > 18)
+                    {
+                        SacsLeft = 2; Gravid = 0; SaveSelf();
+                        Journal.Count("matings"); Journal.Milestone("first_mate", "Found a mate");
+                        M.Log("MATE: mating done, she will carry eggs; the male hurries away");
+                        Male.HasFocus = false; MaleLeave();
+                        if (M.Chance(0.15f)) Br.ChaseMale();
+                    }
+                    break;
+                case MFlee:
+                    Male.HasFocus = false;
+                    if (mt > 40 || (V2.Dist(Male.Pos, Sp.Pos) > 380 && Male.RouteDone && Male.Mode == SMode.Walk)) { M.Log("MATE: the male is gone"); Male = null; mSeg = null; }
+                    else if (Male.RouteDone && Male.Mode == SMode.Walk) { float keep = mt; MaleLeave(); mt = keep; }
+                    break;
+            }
         }
     }
 
@@ -202,7 +292,41 @@ namespace DeskSpider
         {
             if (Prio >= 4) return;
             Cleanup(); stack.Clear(); waiting = false;
-            stack.Push(Wrap(Chase(), 3, "chase"));
+            stack.Push(Wrap(g.IsJumper ? PounceMale() : Chase(), 3, "chase"));
+        }
+
+        // a jumper watches the dancing male, body turned square to him
+        IEnumerator WatchMale()
+        {
+            State = "watch-male";
+            Halt();
+            while (g.JumperSuitor)
+            {
+                if (sp.Interrupted) { sp.HasFocus = false; yield break; }
+                sp.HasFocus = true; sp.Focus = g.Male.Pos;
+                yield return null;
+            }
+            sp.HasFocus = false;
+        }
+
+        IEnumerator PounceMale()
+        {
+            State = "chase";
+            if (g.Male == null || sp.Mode != SMode.Walk) yield break;
+            sp.HasFocus = true; sp.Focus = g.Male.Pos;
+            yield return Wait(0.25f);
+            if (g.Male == null || sp.Mode != SMode.Walk) yield break;
+            float T = 0.3f; V2 dv = g.Male.Pos - sp.Pos;
+            var v = new V2(dv.X / T, dv.Y / T - 0.5f * 1500 * T); if (v.Len > 1300) v = v.Norm() * 1300;
+            sp.Route = null; sp.RouteDone = true; sp.Release(v);
+            float t = 0;
+            while (sp.Mode != SMode.Walk && t < 3)
+            {
+                if (g.Male != null && V2.Dist(sp.Pos, g.Male.Pos) < 16 * sp.S) { if (M.Chance(0.3f)) { g.MaleEaten(); break; } }
+                t += g.Dt; yield return null;
+            }
+            sp.HasFocus = false;
+            if (g.Male != null) M.Log("MATE: he got away");
         }
 
         IEnumerator Chase()

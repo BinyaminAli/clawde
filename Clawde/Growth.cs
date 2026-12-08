@@ -9,9 +9,87 @@ using SpiderShared;
 
 namespace DeskSpider
 {
+    // A cast skin is a light, hollow ragdoll: verlet points for the body and every leg joint, held together by stick
+    // constraints. It hangs from its silk thread, swings and twists in the breeze, can be batted by the pointer, and
+    // once its thread is cut it tumbles down, catches on window ledges and settles in a heap.
     class Exuvia
     {
-        public V2 Anchor, P; public V2 F, U; public float S, T; public List<V2[]> Legs = new List<V2[]>();
+        public V2 Anchor; public float S, T, Rope, RestT, GroundT; public bool Falling, Landed;
+        public V2[] P, Prev;                  // 0 = front of the body (cephalothorax), 1 = abdomen, then 4 joints per leg
+        public List<int[]> Sticks = new List<int[]>(); public List<float> Rest = new List<float>(), Stiff = new List<float>();
+        public int Legs { get { return (P.Length - 2) / 4; } }
+
+        void Stick(int i, int j, float k) { Sticks.Add(new int[] { i, j }); Rest.Add(V2.Dist(P[i], P[j])); Stiff.Add(k); }
+
+        // stick lengths come from the pose itself, so a saved skin is rebuilt exactly as it was
+        public void Rig()
+        {
+            Sticks.Clear(); Rest.Clear(); Stiff.Clear();
+            Prev = (V2[])P.Clone();
+            Stick(0, 1, 1);
+            for (int l = 0; l < Legs; l++)
+            {
+                int h = 2 + l * 4;
+                Stick(h, 0, 1); Stick(h, 1, 1);                        // the hip is part of the hard body
+                Stick(h, h + 1, 1); Stick(h + 1, h + 2, 1); Stick(h + 2, h + 3, 1);
+                Stick(h, h + 2, 0.06f); Stick(h + 1, h + 3, 0.06f);    // stiff-ish joints: the legs keep a bit of their bend
+                Stick(0, h + 1, 0.03f);
+            }
+        }
+
+        public void Cut() { if (Falling) return; Falling = true; for (int i = 0; i < P.Length; i++) Prev[i] = P[i] - new V2(0, 0.5f); }
+
+        public void Step(float dt, float wind, World world, V2 cur, V2 curV)
+        {
+            dt = Math.Min(dt, 1 / 30f);
+            if (Landed) { GroundT += dt; return; }
+            float g = 260, drag = Falling ? 0.985f : 0.95f;       // so light that the air holds it back
+            float gust = wind * (0.55f + 0.45f * (float)Math.Sin(T * 1.7f + P[0].X * 0.01f)) * 1.4f;
+            for (int i = 0; i < P.Length; i++)
+            {
+                V2 v = (P[i] - Prev[i]) * drag; Prev[i] = P[i];
+                // feet and body catch the wind unevenly, which makes it twist
+                V2 acc = new V2(gust * (i < 2 ? 0.7f : 1.1f) + (float)Math.Sin(T * 3.1f + i * 1.3f) * 14, g + (float)Math.Cos(T * 2.3f + i) * 10);
+                if (curV.Len > 60 && V2.Dist(cur, P[i]) < 14 * S + 4) acc += curV * 6;    // batted by the pointer
+                P[i] += v + acc * (dt * dt);
+            }
+            for (int it = 0; it < 6; it++)
+            {
+                for (int k = 0; k < Sticks.Count; k++)
+                {
+                    int a = Sticks[k][0], b = Sticks[k][1];
+                    V2 d = P[b] - P[a]; float len = d.Len; if (len < 1e-4f) continue;
+                    V2 corr = d * ((len - Rest[k]) / len * 0.5f * Stiff[k]);
+                    P[a] += corr; P[b] -= corr;
+                }
+                if (!Falling)
+                {
+                    V2 d = P[1] - Anchor; float len = d.Len;                 // the silk thread: a rope, not a rod
+                    if (len > Rope) P[1] = Anchor + d * (Rope / len);
+                }
+                else Collide(world);
+            }
+            if (Falling)
+            {
+                float mv = 0; for (int i = 0; i < P.Length; i++) mv = Math.Max(mv, (P[i] - Prev[i]).Len);
+                RestT = mv < 0.15f ? RestT + dt : 0;
+                if (RestT > 1.5f) Landed = true;
+            }
+        }
+
+        // falls past window faces, but lands on the top edge of a window (or the bottom of the screen)
+        void Collide(World world)
+        {
+            for (int i = 0; i < P.Length; i++)
+            {
+                foreach (var s in world.Segs)
+                {
+                    if (!s.Hz || s.N.Y > -0.5f || P[i].X < s.A || P[i].X > s.B) continue;
+                    if (Prev[i].Y <= s.C + 0.5f && P[i].Y > s.C) { P[i].Y = s.C; Prev[i].X = P[i].X - (P[i].X - Prev[i].X) * 0.5f; Prev[i].Y = P[i].Y + (P[i].Y - Prev[i].Y) * 0.2f; }
+                }
+                if (P[i].Y > world.V.B - 1) { P[i].Y = world.V.B - 1; Prev[i].X = P[i].X - (P[i].X - Prev[i].X) * 0.5f; }
+            }
+        }
     }
 
     partial class Game
@@ -24,7 +102,7 @@ namespace DeskSpider
 
         string SelfPath { get { return Path.Combine(BaseDir, "clawde_self_" + Name + ".json"); } }
 
-        public float BodyScale { get { return Scale * StageSize[Math.Max(1, Math.Min(AdultStage, Stage))]; } }
+        public float BodyScale { get { return Scale * StageSize[Math.Max(1, Math.Min(AdultStage, Stage))] * SpeciesSize; } }
 
         public void LoadSelf()
         {
@@ -37,7 +115,7 @@ namespace DeskSpider
                 Growth = (float)J.D(d, "growth", 0);
                 Trust = (float)J.D(d, "trust", 0.15);
                 LegacyWebs = J.B(d, "legacy_webs");
-                BroodLoad(d); FamilyLoad(d); TraitsLoad(d); SpeciesLoad(d);
+                BroodLoad(d); FamilyLoad(d); SkinsLoad(d); TraitsLoad(d); SpeciesLoad(d);
                 var rc = J.A(J.Get(d, "rgb")); if (rc != null && rc.Length == 3 && !ArgColor) { Rgb = new int[] { (int)J.Num(rc[0], 0), (int)J.Num(rc[1], 0), (int)J.Num(rc[2], 0) }; savedRgb = true; ApplyColor(); }
                 if (J.Get(d, "traits") == null) SaveSelf();
             }
@@ -49,7 +127,7 @@ namespace DeskSpider
             try
             {
                 var d = new Dictionary<string, object> { { "stage", Stage }, { "growth", Math.Round(Growth, 3) }, { "trust", Math.Round(Trust, 3) }, { "legacy_webs", LegacyWebs } };
-                BroodSave(d); FamilySave(d); if (traitsSet) TraitsSave(d); SpeciesSave(d);
+                BroodSave(d); FamilySave(d); SkinsSave(d); if (traitsSet) TraitsSave(d); SpeciesSave(d);
                 if (savedRgb) d["rgb"] = Rgb;
                 File.WriteAllText(SelfPath, J.Str(d));
             }
@@ -77,8 +155,10 @@ namespace DeskSpider
             for (int i = Skins.Count - 1; i >= 0; i--)
             {
                 var e = Skins[i]; e.T += dt;
-                e.P = e.Anchor + new V2((float)Math.Sin(e.T * 0.9f) * 1.5f, 10 * e.S);   // sways on its thread
-                if (e.T > 900) Skins.RemoveAt(i);
+                e.Step(dt, Online ? Wind : 0, World, CursorPos, CursorVel);
+                bool gone = e.P[1].Y > World.V.B + 60 || (e.Landed && e.GroundT > 1800);
+                if (!e.Falling && e.T > 6 * 3600 - 1) { e.Cut(); continue; }       // the old thread finally gives
+                if (gone) { Skins.RemoveAt(i); SaveSelf(); }
             }
         }
 
@@ -93,27 +173,61 @@ namespace DeskSpider
         {
             foreach (var e in Skins)
             {
-                int a = e.T > 840 ? (int)(150 * (900 - e.T) / 60) : 150; if (a <= 0) continue;
+                float fade = e.Landed ? Math.Max(0, 1 - (e.GroundT - 1740) / 60) : e.T > 6 * 3600 - 60 ? 0.6f : 1;
+                int a = (int)(150 * fade); if (a <= 0) continue;
                 uint c = Canvas.Col(a, 215, 200, 175), th = Canvas.Col(a / 2, 220, 220, 225);
-                Cv.Line(e.Anchor, e.P - e.U * (6 * e.S), th, 0);
-                V2 d = e.P - e.Anchor;
-                Cv.Ellipse(e.P + e.F * (4 * e.S) + d * 0, e.F, e.U, 5 * e.S, 4 * e.S, 12, c, 0);
-                Cv.Ellipse(e.P - e.F * (8 * e.S), e.F, e.U, 8.5f * e.S, 6 * e.S, 16, c, 0);
-                foreach (var l in e.Legs) for (int k = 1; k < l.Length; k++) Cv.Line(e.P + l[k - 1], e.P + l[k], c, 0);
+                V2 f = (e.P[0] - e.P[1]).Norm(); if (f.Len2 < 0.5f) f = new V2(1, 0); V2 u = f.Right();
+                if (!e.Falling) Cv.Line(e.Anchor, e.P[1], th, 0);
+                Cv.Ellipse(e.P[0], f, u, 5 * e.S, 4 * e.S, 12, c, 0);
+                Cv.Ellipse(e.P[1], f, u, 8.5f * e.S, 6 * e.S, 16, c, 0);
+                for (int l = 0; l < e.Legs; l++) { int h = 2 + l * 4; for (int k = 0; k < 3; k++) Cv.Line(e.P[h + k], e.P[h + k + 1], c, 0); }
             }
         }
 
         public void LeaveSkin(V2 anchor)
         {
-            var e = new Exuvia(); e.Anchor = anchor; e.P = Sp.Pos; e.F = Sp.F; e.U = Sp.U; e.S = Sp.S;
+            var e = new Exuvia(); e.Anchor = anchor; e.S = Sp.S;
+            var pts = new List<V2>();
+            V2 c = Sp.Pos;
+            pts.Add(c + Sp.F * (4 * Sp.S)); pts.Add(c - Sp.F * (8 * Sp.S));
             foreach (var l in Sp.Legs)
             {
                 if (l.Lost) continue;
-                // legs of a cast skin hang limp and slightly drawn in
-                e.Legs.Add(new V2[] { (l.Hip - Sp.Pos) * 0.9f, (l.Knee - Sp.Pos) * 0.8f, (l.Ankle - Sp.Pos) * 0.75f + new V2(0, 3), (l.Tip - Sp.Pos) * 0.7f + new V2(0, 6) });
+                // the empty legs, drawn in a little
+                pts.Add(c + (l.Hip - c) * 0.9f); pts.Add(c + (l.Knee - c) * 0.8f); pts.Add(c + (l.Ankle - c) * 0.75f); pts.Add(c + (l.Tip - c) * 0.7f);
             }
+            e.P = pts.ToArray(); e.Rope = Math.Max(4, V2.Dist(anchor, e.P[1])); e.Rig();
             Skins.Add(e);
             if (Skins.Count > 4) Skins.RemoveAt(0);
+            SaveSelf();
+        }
+
+        // cast skins are kept across restarts until they fall away or are cleared
+        void SkinsSave(Dictionary<string, object> d)
+        {
+            var l = new List<object>();
+            foreach (var e in Skins)
+            {
+                if (e.Falling && !e.Landed) continue;
+                var v = new List<object> { Math.Round(e.Anchor.X, 1), Math.Round(e.Anchor.Y, 1), Math.Round(e.S, 3), Math.Round(e.T), Math.Round(e.Rope, 1), e.Landed ? 1 : 0, Math.Round(e.GroundT) };
+                foreach (var q in e.P) { v.Add(Math.Round(q.X, 1)); v.Add(Math.Round(q.Y, 1)); }
+                l.Add(v);
+            }
+            d["skins2"] = l;
+        }
+        void SkinsLoad(Dictionary<string, object> d)
+        {
+            Skins.Clear();
+            foreach (var o in J.A(J.Get(d, "skins2")) ?? new object[0])
+            {
+                var a = J.A(o); if (a == null || a.Length < 11) continue;
+                var f = new float[a.Length]; for (int i = 0; i < a.Length; i++) f[i] = (float)J.Num(a[i], 0);
+                var e = new Exuvia(); e.Anchor = new V2(f[0], f[1]); e.S = f[2]; e.T = f[3]; e.Rope = f[4]; e.Landed = f[5] > 0; e.Falling = e.Landed; e.GroundT = f[6];
+                var pts = new List<V2>(); for (int i = 7; i + 1 < f.Length; i += 2) pts.Add(new V2(f[i], f[i + 1]));
+                if (pts.Count < 2 || (pts.Count - 2) % 4 != 0) continue;
+                e.P = pts.ToArray(); e.Rig();
+                Skins.Add(e);
+            }
         }
     }
 

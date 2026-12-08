@@ -10,7 +10,7 @@ namespace SpiderArena
 
     static partial class Hub
     {
-        static double rain, rainTarget, wind, weatherT = 420;
+        static double rain, rainTarget, wind, weatherT = 420, windTarget, windT = 30, gust, spell, spellT = 600;
         static List<Drop> drops = new List<Drop>();
         static List<Splash> splashes = new List<Splash>();
 
@@ -20,8 +20,21 @@ namespace SpiderArena
             if (weatherT <= 0)
             {
                 if (rainTarget > 0) { rainTarget = 0; weatherT = R(Rules.RainGapMin, Rules.RainGapMax); Log("rain easing off"); }
-                else { rainTarget = R(0.35, 1); wind = R(-70, 70); weatherT = R(Rules.RainLenMin, Rules.RainLenMax); Log("rain begins (" + Math.Round(rainTarget, 2) + ")"); }
+                else { rainTarget = R(0.35, 1); windTarget = R(-70, 70); weatherT = R(Rules.RainLenMin, Rules.RainLenMax); Log("rain begins (" + Math.Round(rainTarget, 2) + ")"); }
             }
+            // the wind has moods of its own: mostly still, sometimes a breeze, now and then a blustery spell
+            windT -= dt;
+            if (windT <= 0)
+            {
+                windT = R(120, 480); double r = rng.NextDouble();
+                windTarget = r < 0.55 ? R(-10, 10) : r < 0.85 ? R(-40, 40) : (rng.Next(2) == 0 ? -1 : 1) * R(60, 95);
+                if (rain > 0.1) windTarget += Math.Sign(windTarget) * 20;
+            }
+            wind += (windTarget - wind) * Math.Min(1, dt * 0.08);
+            gust = Math.Abs(windTarget) > 50 ? Math.Sin(T * 0.7) * Math.Sin(T * 2.3) * 25 : 0;
+            // warm spells and cold snaps lasting an hour or so
+            spellT -= dt;
+            if (spellT <= 0) { spellT = R(1800, 4200); double r = rng.NextDouble(); spell = r < 0.2 ? -R(0.2, 0.35) : r < 0.4 ? R(0.12, 0.25) : 0; if (spell != 0) Log(spell < 0 ? "a cold snap" : "a warm spell"); }
             rain += (rainTarget - rain) * Math.Min(1, dt * 0.12);
             if (rain < 0.005 && rainTarget == 0) rain = 0;
             int want = (int)(rain * 260 * mons.Count);
@@ -61,11 +74,19 @@ namespace SpiderArena
         static double hourOffset;
         static double Hour { get { var n = DateTime.Now; return (((n.Hour + n.Minute / 60.0 + hourOffset) % 24) + 24) % 24; } }
         static double Light { get { double h = Hour; if (h < 5.5 || h > 20.5) return 0; if (h < 7.5) return (h - 5.5) / 2; if (h > 18.5) return (20.5 - h) / 2; return 1; } }
-        static double Dew { get { double h = Hour; return h > 4.5 && h < 8.5 && rain < 0.1 ? 0.6 : 0; } }
+        static double Dew { get { double h = Hour; return h > 4.5 && h < 8.5 && rain < 0.1 && Math.Abs(wind) < 45 ? 0.6 : 0; } }
+        // 0 = cold, 1 = hot: coolest before dawn, warmest mid-afternoon, rain chills it
+        public static double Temp { get { return Math.Max(0, Math.Min(1, 0.5 + 0.35 * Math.Cos((Hour - 15) / 24 * 2 * Math.PI) - 0.25 * rain + spell)); } }
+        public static void SetWeather(Dictionary<string, object> m)
+        {
+            if (m.ContainsKey("spell")) { spell = J.D(m, "spell", 0); spellT = 3600; Log("weather test: spell " + spell); }
+            if (m.ContainsKey("hour")) { hourOffset += J.D(m, "hour", 12) - Hour; Log("weather test: clock now " + Math.Round(Hour, 1) + "h"); }
+            if (m.ContainsKey("wind")) { wind = windTarget = J.D(m, "wind", 0); windT = 600; Log("weather test: wind " + wind); }
+        }
         static Dictionary<string, object> WeatherMsg()
         {
-            return new Dictionary<string, object> { { "rain", Math.Round(rain, 3) }, { "wind", Math.Round(wind, 1) },
-                { "hour", Math.Round(Hour, 2) }, { "light", Math.Round(Light, 2) }, { "dew", Dew } };
+            return new Dictionary<string, object> { { "rain", Math.Round(rain, 3) }, { "wind", Math.Round(wind + gust, 1) },
+                { "hour", Math.Round(Hour, 2) }, { "light", Math.Round(Light, 2) }, { "dew", Dew }, { "temp", Math.Round(Temp, 2) } };
         }
 
         static uint cRain = Canvas.Col(22, 200, 212, 235), cSplash = Canvas.Col(140, 210, 222, 240);
@@ -76,7 +97,7 @@ namespace SpiderArena
             foreach (var d in drops)
             {
                 double len = 7 + d.VY * 0.006;
-                V2 a = new V2((float)d.X, (float)d.Y), b = new V2((float)(d.X - wind * 0.012), (float)(d.Y - len));
+                V2 a = new V2((float)d.X, (float)d.Y), b = new V2((float)(d.X - (wind + gust) * 0.012), (float)(d.Y - len));
                 cv.Line(a, b, cRain, 0);
             }
             foreach (var s in splashes)

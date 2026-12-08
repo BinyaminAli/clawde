@@ -29,6 +29,8 @@ namespace SpiderArena
         {
             if (mons.Count == 0) return;
             waspTimer -= dt;
+            // spider wasps hunt on warm, dry days; a summoned one comes whatever the weather
+            if (waspTimer <= 0 && !waspForced && (Light < 0.6 || rain > 0.1 || Temp < 0.45)) waspTimer = R(60, 180);
             if (waspTimer <= 0 && (Rules.Wasps || waspForced) && clients.Count > 0 && wasps.Count == 0)
             {
                 waspTimer = R(Rules.WaspIntervalMin, Rules.WaspIntervalMax);
@@ -203,8 +205,8 @@ namespace SpiderArena
             return l;
         }
 
-        // ---------------- drawing (original design: a slim paper-wasp silhouette in wireframe)
-        static uint cWaspY = Canvas.Col(255, 236, 186, 40), cWaspK = Canvas.Col(255, 28, 22, 14), cWaspWing = Canvas.Col(110, 210, 220, 235), cWaspHalo = Canvas.Col(110, 20, 12, 0);
+        // ---------------- drawing (original design: a spider-hunting wasp - slim, blue-black, with smoky orange wings and long legs)
+        static uint cWaspY = Canvas.Col(255, 34, 36, 58), cWaspK = Canvas.Col(255, 16, 16, 24), cWaspBand = Canvas.Col(255, 200, 96, 30), cWaspWing = Canvas.Col(150, 225, 120, 35), cWaspHalo = Canvas.Col(110, 20, 12, 0);
         static void DrawFauna()
         {
             for (int pass = 0; pass < 2; pass++) { cv.Halo = pass == 0; DrawFaunaPass(); }
@@ -226,11 +228,11 @@ namespace SpiderArena
                 cv.Ellipse(abd, dir, up, 5.5f * s, 3.2f * s, 14, cWaspY, halo);
                 if (!cv.Halo)
                 {
-                    for (int k = -1; k <= 1; k++) { V2 c = abd + dir * (k * 2.2f * s); cv.Line(c + up * (2.8f * s), c - up * (2.8f * s), cWaspK, 0); }
+                    { V2 c = abd + dir * (2.4f * s); cv.Line(c + up * (2.6f * s), c - up * (2.6f * s), cWaspBand, 0); }      // one orange band
                     cv.Line(abd - dir * (5.5f * s), abd - dir * (7.5f * s), cWaspK, 0);      // sting
                     cv.Line(head + dir * (2 * s), head + dir * (5 * s) + up * (3.5f * s), cWaspK, 0);   // antennae
                     cv.Line(head + dir * (2 * s), head + dir * (5.5f * s) + up * (1.5f * s), cWaspK, 0);
-                    for (int k = 0; k < 3; k++) { V2 hip = thor + dir * ((1 - k) * 1.5f * s); cv.Line(hip, hip - up * (4 * s) - dir * ((k - 1) * 2 * s), cWaspK, 0); cv.Line(hip - up * (4 * s) - dir * ((k - 1) * 2 * s), hip - up * (7 * s) - dir * ((k - 0.5f) * 3 * s), cWaspK, 0); }
+                    for (int k = 0; k < 3; k++) { V2 hip = thor + dir * ((1 - k) * 1.5f * s); V2 kn = hip - up * (5 * s) - dir * ((k - 1) * 2.5f * s); cv.Line(hip, kn, cWaspK, 0); cv.Line(kn, kn - up * (5 * s) - dir * ((k - 0.5f) * 4 * s), cWaspK, 0); }   // long, dangling legs
                     if (w.State != "dead")
                     {
                         float wa = (Tick & 1) == 0 ? 0.35f : 1.1f;

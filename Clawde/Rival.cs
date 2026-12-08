@@ -123,8 +123,8 @@ namespace DeskSpider
         public Dictionary<int, PFly> SeenFlies = new Dictionary<int, PFly>();
         public Dictionary<int, PFly> PreyMemory = new Dictionary<int, PFly>();   // prey glimpsed in other spiders' webs
         public Dictionary<int, Creature> Creatures = new Dictionary<int, Creature>();
-        public float LastStungT = -999;
-        public float Rain, Wind, Light = 1, Hour = 12, Dew;
+        public float LastStungT = -999; int lastWaspSeen = -1;
+        public float Rain, Wind, Light = 1, Hour = 12, Dew, Temp = 0.6f;
         public Dictionary<int, int> ClaimResults = new Dictionary<int, int>();   // fly -> 1 ok, 0 refused
         Dictionary<string, RivalMemory> memories = new Dictionary<string, RivalMemory>();
         HashSet<string> published = new HashSet<string>();
@@ -141,6 +141,7 @@ namespace DeskSpider
                 if (Health < 30) v *= 0.85f;
                 v *= 1 - 0.07f * Sp.LostLegs;
                 v *= 1 - 0.4f * SoftFactor;           // freshly moulted: soft and slow
+                v *= 1 - 0.35f * Chill;               // cold-blooded: sluggish in the cold
                 return Math.Max(0.4f, v);
             }
         }
@@ -148,7 +149,8 @@ namespace DeskSpider
         void NetStart()
         {
             Net = new NetClient();
-            foreach (var p in new string[] { Path.Combine(BaseDir, "ArenaHub.exe"), Path.Combine(BaseDir, @"..\Arena\ArenaHub.exe") })
+            foreach (var p in new string[] { Path.Combine(BaseDir, "ArenaHub.exe"), Path.Combine(BaseDir, @"..\Arena\ArenaHub.exe"),
+                                             Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ArenaHub.exe"), Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"..\Arena\ArenaHub.exe") })
                 if (File.Exists(p)) { Net.HubPath = Path.GetFullPath(p); break; }
             Net.Start();
         }
@@ -322,13 +324,17 @@ namespace DeskSpider
                 Rain = nr; Wind = (float)J.D(wx, "wind", 0);
                 float nl = (float)J.D(wx, "light", 1);
                 if (nl < 0.35f && Light >= 0.35f) M.Log("night falls (" + J.D(wx, "hour", 0).ToString("0.0") + "h)"); else if (nl > 0.7f && Light <= 0.7f) M.Log("daybreak (" + J.D(wx, "hour", 0).ToString("0.0") + "h)");
-                Light = nl; Hour = (float)J.D(wx, "hour", 12); Dew = (float)J.D(wx, "dew", 0);
+                Light = nl; Hour = (float)J.D(wx, "hour", 12); Dew = (float)J.D(wx, "dew", 0); Temp = (float)J.D(wx, "temp", 0.6);
             }
             foreach (var co in J.A(J.Get(m, "creatures")) ?? new object[0])
             {
                 var d = co as Dictionary<string, object>; if (d == null) continue;
                 int id = J.I(d, "id", -1); Creature c;
-                if (!Creatures.TryGetValue(id, out c)) { c = new Creature(); c.Id = id; Creatures[id] = c; c.Kind = J.S(d, "kind"); M.Log("senses a " + c.Kind + " (" + J.S(d, "sense") + ")"); }
+                if (!Creatures.TryGetValue(id, out c))
+                {
+                    c = new Creature(); c.Id = id; Creatures[id] = c; c.Kind = J.S(d, "kind"); M.Log("senses a " + c.Kind + " (" + J.S(d, "sense") + ")");
+                    if (c.Kind == "wasp" && id != lastWaspSeen) { lastWaspSeen = id; Journal.Count("spider_wasps"); Journal.Note("A spider-hunting wasp came by"); Think("wasp!", 2); }
+                }
                 double x, y; J.Vec(J.Get(d, "pos"), out x, out y); c.Pos = new V2((float)x, (float)y);
                 J.Vec(J.Get(d, "vel"), out x, out y); c.Vel = new V2((float)x, (float)y);
                 c.State = J.S(d, "state"); c.Sense = J.S(d, "sense"); c.SeenT = Time;
@@ -642,13 +648,19 @@ namespace DeskSpider
         {
             float len = V2.Dist(s.A.P, s.B.P); int n = (int)(len / 10f * s.Wet);
             if (n <= 0) return;
-            uint bc = Canvas.Col((int)(120 + 120 * s.Wet), 205, 228, 255);
+            uint bc = Canvas.Col((int)(120 + 120 * s.Wet), 205, 228, 255); bool glint = Glinting && s.Wet > 0.25f;
             float h = ((s.Id * 0.6180339f) % 1f);
             for (int k = 0; k < n; k++)
             {
                 float t = ((k + 0.5f) / n + h * 0.5f / n) % 1f;
                 V2 p = V2.Lerp(s.A.P, s.B.P, t);
                 Cv.Dot(p, bc, 0); Cv.Dot(p + new V2(0, 1), bc, 0);
+                // dawn glint: a bead catches the low sun and flashes for a moment
+                if (glint && Math.Sin(Time * 2.1f + k * 2.39f + s.Id * 0.77f) > 0.985f)
+                {
+                    uint gc = Canvas.Col(255, 255, 255, 240);
+                    Cv.Line(p + new V2(-3, 0), p + new V2(3, 0), gc, 0); Cv.Line(p + new V2(0, -3), p + new V2(0, 3), gc, 0);
+                }
             }
         }
 
@@ -759,6 +771,7 @@ namespace DeskSpider
                 }
             }
             if (Danger()) return;
+            if (SacAlarm()) return;
             if (BondMind()) return;
             if (g.Rain > 0.35f && Prio < 2 && BuildingWeb == null && !g.Sheltered(sp.Pos) && g.Time > shelterCd)
             {

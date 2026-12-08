@@ -20,6 +20,7 @@ jobs:
           Copy-Item Clawde/Clawde.exe pkg/Clawde/Clawde/
           Copy-Item Arena/ArenaHub.exe pkg/Clawde/Arena/
           Copy-Item README.md, install.ps1, update.ps1 pkg/Clawde/
+          Set-Content -Path pkg/Clawde/version.txt -Value "v1.$env:GITHUB_RUN_NUMBER" -Encoding ASCII
           Compress-Archive pkg/Clawde/* Clawde-win.zip
       - uses: actions/upload-artifact@v4
         with:

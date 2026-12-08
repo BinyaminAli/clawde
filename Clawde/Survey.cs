@@ -138,6 +138,15 @@ namespace DeskSpider
                 string sf = Path.Combine(Plat.DataDir, "silk.flag"), gf = Path.Combine(Plat.DataDir, "grand.flag");
                 if (File.Exists(sf)) { float v; if (float.TryParse(File.ReadAllText(sf).Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v)) Silk = SilkCap * v; try { File.Delete(sf); } catch { } M.Log("debug: silk set to " + (int)Silk); }
                 if (File.Exists(gf)) { grandUntil = Time + 1800; try { File.Delete(gf); } catch { } M.Log("debug: grand ambition"); }
+                // tear.flag: something tears through the web being built (a third of its laid lines) and startles the spider
+                string tf = Path.Combine(Plat.DataDir, "tear.flag");
+                if (File.Exists(tf) && Br.BuildingWeb != null)
+                {
+                    float frac = 0.33f; try { float.TryParse(File.ReadAllText(tf).Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out frac); if (frac <= 0) frac = 0.33f; File.Delete(tf); } catch { }
+                    var act = new List<Spring>(); foreach (var sp2 in Br.BuildingWeb.Springs) if (sp2.Active) act.Add(sp2);
+                    int nb = 0; foreach (var sp2 in act) if (M.Chance(frac)) { Break(sp2); nb++; }
+                    M.Log("debug: tore " + nb + " strands"); Br.Restart();
+                }
             }
             // the glands refill slowly (about two hours from empty), faster at rest, barely at all when starving
             float regen = SilkCap / 7200f * (SilkResting ? 4 : 1) * (Energy > 30 ? 1 : 0.3f);

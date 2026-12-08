@@ -325,6 +325,7 @@ namespace DeskSpider
     partial class Web
     {
         public Action<Spring> OnLay;
+        public bool Resume, AuxDone;      // an interrupted build to come back to; the hub mesh and scaffold are already done
         public List<Node> Nodes = new List<Node>();
         public List<Spring> Springs = new List<Spring>();
         public Node Hub; public bool Complete, Damaged, Building, Dragline; public float Age, Life = -1;
@@ -1318,7 +1319,7 @@ namespace DeskSpider
             if (w.Hub != null) w.Hub.Held = false;
             sp.LayFrom = null; g.CastA = null;
             if (BuildingWeb == w) BuildingWeb = null;
-            if (Usable(w)) MyWeb = w;
+            if (Usable(w)) { MyWeb = w; if (!w.Complete) w.Resume = true; }   // half-built: it'll come back and finish it
         }
 
         IEnumerator Life()
@@ -1378,6 +1379,7 @@ namespace DeskSpider
                     var target = PickRaidTarget();
                     if (target != null) { raidCd = M.R(150, 320); yield return Raid(target); continue; }
                 }
+                if (MyWeb != null && !MyWeb.Complete && MyWeb.Resume && Usable(MyWeb)) { yield return Build(MyWeb); continue; }
                 if (MyWeb != null && Usable(MyWeb))
                 {
                     string why = RenewReason(MyWeb);
@@ -1489,9 +1491,11 @@ namespace DeskSpider
 
         IEnumerator Build(Web w)
         {
+            bool resume = w.Resume; w.Resume = false;
             State = "build-goto";
-            g.AddWeb(w);
+            if (!g.Webs.Contains(w)) g.AddWeb(w);
             BuildingWeb = w; w.Building = true; w.OnLay = g.ChargeSilk;
+            if (resume) { yield return ResumeBuild(w); yield break; }
             if (g.Debug)
             {
                 var sb = new StringBuilder("BUILD verts:");
@@ -1560,6 +1564,27 @@ namespace DeskSpider
                     if (!goOk) { Abort(w); yield break; }
                 }
             }
+            yield return BuildRest(w, false);
+        }
+
+        // back to a web it was interrupted building: look it over first, mend or start again, then carry on
+        IEnumerator ResumeBuild(Web w)
+        {
+            State = "inspect";
+            M.Log("RESUME: back to its unfinished web; checking it over");
+            yield return GoNode(w.Hub, 70);
+            if (sp.Interrupted) yield break;
+            if (!goOk) { Abort(w); g.Abandon(w); if (MyWeb == w) MyWeb = null; yield break; }
+            yield return Still(M.R(0.8f, 1.8f));                   // feeling the lines
+            if (TornApart(w) || w.Tangle) { M.Log("RESUME: too far gone, starting it again"); yield return RestartBuild(w); yield break; }
+            if (w.Damaged) { g.Think("it's broken...", 2); yield return MendBuild(w); if (sp.Interrupted) yield break; }
+            g.Track("building a web", () => BuildingWeb == w ? w.ActiveCount() / (float)Math.Max(1, w.Springs.Count) : -1);
+            yield return BuildRest(w, true);
+        }
+
+        // everything after the frame: spokes, hub and scaffold, capture spiral, finishing. Skips what's already laid.
+        IEnumerator BuildRest(Web w, bool resume)
+        {
             if (TornApart(w)) { yield return RestartBuild(w); yield break; }
             if (w.Damaged) { yield return MendBuild(w); if (sp.Interrupted) yield break; }
             if (w.Tangle)
@@ -1579,8 +1604,9 @@ namespace DeskSpider
             V2 d0 = (w.RadEnd[k0].P - w.Hub.P).Norm();
             for (int q = 0; q < nR; q++) { float c = V2.Dot(d0, (w.RadEnd[q].P - w.Hub.P).Norm()); if (q != k0 && c < bo) { bo = c; kOpp = q; } }
             var laid = new bool[nR];
+            if (resume) for (int q = 0; q < nR; q++) { bool all = true; foreach (var rs in w.Radials[q]) if (!rs.Active) all = false; laid[q] = all; }
             int radFails = 0;
-            if (kOpp >= 0)
+            if (kOpp >= 0 && !(resume && laid[k0] && laid[kOpp]))
             {
                 yield return GoNode(w.RadEnd[k0], 85);
                 if (!goOk) { Abort(w); yield break; }
@@ -1619,7 +1645,7 @@ namespace DeskSpider
                 ActivateChain(w, w.Radials[k], w.Hub, rk, 0.95f);
             }
             w.Hub.Held = false;
-            if (w.Advanced) { yield return BuildHubAndAux(w); if (sp.Interrupted) yield break; }
+            if (w.Advanced && !w.AuxDone) { yield return BuildHubAndAux(w); if (sp.Interrupted) yield break; w.AuxDone = true; }
             // capture spiral, laid from the outside in
             State = "build-spiral";
             Node cur = null;
@@ -1628,7 +1654,7 @@ namespace DeskSpider
                 if (TornApart(w)) { yield return RestartBuild(w); yield break; }
                 if (w.Damaged) { yield return MendBuild(w); if (sp.Interrupted) yield break; cur = null; State = "build-spiral"; }
                 if (g.SilkLow) { yield return SilkPause(); if (sp.Interrupted) yield break; }
-                if (!s.A.Active || !s.B.Active || s.Broken) continue;
+                if (s.Active || !s.A.Active || !s.B.Active || s.Broken) continue;
                 if (cur != s.A)
                 {
                     yield return GoNode(s.A, 80);
@@ -1663,6 +1689,7 @@ namespace DeskSpider
                 if (sp.Interrupted) yield break;
             }
             if (MyWeb == w) { yield return GoNode(w.Hub, 60); }
+        
         }
 
         IEnumerator HubLife()

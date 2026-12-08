@@ -1,5 +1,7 @@
 // Breeding, part 2: the male. A small, darker male abseils in from above, homes in on a mature female's web, and
-// waits at its edge plucking a courtship rhythm on the frame. If she is receptive she stays still at the hub and he
+// waits at its edge drumming a courtship rhythm on the threads: front legs reaching out and tickling a strand in quick
+// bursts that run through the web to her, with pauses and the odd wave of his legs. A willing female plucks back from
+// the hub (an unwilling one goes ominously still), and he inches closer between bursts. If she is receptive she stays still at the hub and he
 // creeps in to mate, then hurries off. If she is hungry, already carrying eggs, or just not in the mood, she rushes
 // him, and he runs for it. Sometimes she catches him.
 using System;
@@ -13,6 +15,7 @@ namespace DeskSpider
     {
         public Spider Male;
         const int MApproach = 0, MCourt = 1, MEnter = 2, MMate = 3, MFlee = 4;
+        int mBurst, mInch; float mSign = 1, mWaveT, mAnswerT; bool mWilling; Node mTickle;
         int ms, mTries; float mt, mPluckT, mDecideT, maleCd = M.R(90, 240), mInviteT = -1; Node mTarget; bool mDecided, mForce, mInvited;
         uint cMale = Canvas.Col(255, 175, 98, 52), cMaleDim = Canvas.Col(150, 175, 98, 52);
 
@@ -69,7 +72,7 @@ namespace DeskSpider
 
         void MaleLeave()
         {
-            ms = MFlee; mt = 0; Male.Wiggle = false;
+            ms = MFlee; mt = 0; Male.Wiggle = false; Male.Display = false; Male.HasFocus = false; mTickle = null;
             // run along the nearest surface, away from her
             var w = Br.MyWeb; V2 from = w != null && w.Hub != null ? w.Hub.P : Sp.Pos;
             Seg best = null; float bs = -1, ba = 0;
@@ -130,21 +133,20 @@ namespace DeskSpider
                     }
                     else if (Male.RouteDone)
                     {
-                        if (V2.Dist(Male.Pos, mTarget.P) < 20 * Male.S) { ms = MCourt; mt = 0; mDecideT = M.R(12, 20); Track("courtship", () => Male != null && ms == MCourt && !mDecided ? mt / mDecideT : -1); M.Log("MATE: the male reaches the edge of her web and starts plucking a courtship rhythm"); }
+                        if (V2.Dist(Male.Pos, mTarget.P) < 20 * Male.S) { ms = MCourt; mt = 0; mDecideT = M.R(12, 20); StartCourting(); Track("courtship", () => Male != null && ms == MCourt && !mDecided ? mt / mDecideT : -1); M.Log("MATE: the male reaches the edge of her web and starts plucking a courtship rhythm"); }
                         else if (mTries > 4 || mt > 120) { M.Log("MATE: the male can't find a way onto her web"); MaleLeave(); }
                         else MaleGo(mTarget, 75);
                     }
                     break;
                 case MCourt:
-                    mPluckT -= dt;
-                    if (mPluckT <= 0) { mPluckT = M.R(0.7f, 1.5f); FlexWeb(w, Male.U, 0.45f); }
-                    Male.Wiggle = mPluckT > 0.4f;
+                    Court(w, dt);
                     if (!mDecided && mt > mDecideT)
                     {
                         if (!Br.AtHub) { if (mt > (mInvited ? 150 : 70)) { M.Log("MATE: no answer from the female, the male gives up"); MaleLeave(); } break; }
                         mDecided = true;
                         // an invited male is welcome unless she is starving; a chance visitor has to be lucky
-                        bool receptive = mInvited ? Energy > 20 : (Energy > 40 && SacsLeft <= 0 && !M.Chance(0.25f + 0.25f * Araneophagy));
+                        bool receptive = mWilling && (mInvited ? Energy > 20 : Energy > 40 && SacsLeft <= 0);
+                        Male.HasFocus = false; Male.Display = false;
                         if (!receptive)
                         {
                             Think("go away!"); M.Log("MATE: she isn't receptive and rushes at him" + (Energy <= 40 ? " (hungry)" : ""));
@@ -164,6 +166,8 @@ namespace DeskSpider
                     }
                     break;
                 case MEnter:
+                    mPluckT -= dt;                                     // he keeps signalling as he creeps in, so she knows it's him
+                    if (mPluckT <= 0) { mPluckT = M.R(0.9f, 1.5f); PluckAt(w, Male.Pos + Male.F * (8 * Male.S), Male.F.Right() * mSign, 1.2f * Male.S, 35); mSign = -mSign; }
                     if (Male.RouteDone)
                     {
                         if (V2.Dist(Male.Pos, mTarget.P) < 22 * Male.S || V2.Dist(Male.Pos, Sp.Pos) < 30 * Sp.S) { ms = MMate; mt = 0; M.Log("MATE: mating"); Track("mating", () => Male != null && ms == MMate ? mt / 22f : -1); }
@@ -189,6 +193,66 @@ namespace DeskSpider
                         else if (Male.RouteDone && Male.Mode == SMode.Walk) { float keep = mt; MaleLeave(); mt = keep; }   // keep running until well clear of her
                     }
                     break;
+            }
+        }
+
+        void StartCourting()
+        {
+            // whether she'll have him is settled now, so her answer (or her silence) during the courtship is honest
+            mWilling = mInvited ? Energy > 20 : !M.Chance(0.25f + 0.25f * Araneophagy);
+            mBurst = 0; mPluckT = 0.6f; mInch = 0; mTickle = null; mAnswerT = M.R(3, 5); mWaveT = 0;
+        }
+
+        // the drumming: pick a strand just ahead of him, reach out to it and pluck it in quick bursts
+        void Court(Web w, float dt)
+        {
+            if (mTickle == null || !mTickle.Active || V2.Dist(mTickle.P, Male.Pos) > 45 * Male.S)
+            {
+                V2 hub = w.Hub != null ? w.Hub.P : Male.Pos; Node best = null; float bs = float.MaxValue;
+                foreach (var n in w.Nodes)
+                {
+                    if (!n.Active) continue;
+                    float d = V2.Dist(n.P, Male.Pos); if (d < 10 * Male.S || d > 40 * Male.S) continue;
+                    float sc = d + 0.6f * V2.Dist(n.P, hub);                       // close to him, and toward her
+                    if (sc < bs) { bs = sc; best = n; }
+                }
+                mTickle = best;
+            }
+            V2 at = mTickle != null ? mTickle.P : Male.Pos + Male.F * (12 * Male.S);
+            V2 along = (at - Male.Pos).Len > 1 ? (at - Male.Pos).Norm() : Male.F;
+            Male.HasFocus = mWaveT <= 0 && Male.RouteDone; Male.Focus = at;                           // front legs out on the thread
+            mWaveT -= dt; Male.Display = mWaveT > 0;                                 // or held up and waving
+            mPluckT -= dt;
+            if (mPluckT <= 0)
+            {
+                if (mBurst > 0)
+                {
+                    mBurst--; mPluckT = M.R(0.09f, 0.15f);
+                    PluckAt(w, at, along.Right() * mSign, 1.7f * Male.S, 50); mSign = -mSign;
+                    if (mBurst == 0) { mPluckT = M.R(0.7f, 1.5f); if (M.Chance(0.35f)) mWaveT = M.R(0.5f, 0.9f); }
+                }
+                else
+                {
+                    mBurst = M.Rng.Next(3, 8); mPluckT = 0;
+                    // every few bursts he risks a step closer
+                    if (M.Chance(0.3f) && mInch < 2 && mTickle != null && Male.RouteDone) { mInch++; mBurst = 0; mPluckT = 1.2f; MaleGo(mTickle, 22); mTickle = null; }
+                }
+            }
+            Male.Wiggle = mBurst > 0;                                                 // the body judders with the drumming
+            // her side of it: a willing female answers from the hub with a few plucks of her own
+            if (Br.AtHub)
+            {
+                mAnswerT -= dt;
+                if (mAnswerT <= 0)
+                {
+                    mAnswerT = M.R(2.2f, 4f);
+                    if (mWilling)
+                    {
+                        FlexWeb(w, Sp.U, 0.9f); foreach (var L in Sp.Legs) if (L.Pair == 0) L.Twitch = 0.35f;
+                        if (mt < 6) { Think(M.Chance(0.5f) ? "...hello?" : "oh?", 2); M.Log("MATE: she plucks back from the hub"); }
+                    }
+                    else if (mt < 6) M.Log("MATE: she stays very still");
+                }
             }
         }
 

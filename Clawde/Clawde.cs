@@ -378,7 +378,7 @@ namespace DeskSpider
         public Leg[] Legs = new Leg[8];
         public bool Rope; public V2 RopeP; public IntPtr RopeH; public int RopeSide; public Node RopeNode; public float RopeLen; public int RopeMode;
         public bool RouteDrop; float settle, unsupported, anchorCheck, payoutExtra, time;
-        public bool Interrupted; public Node LayFrom; public bool HasUp; public V2 UpOverride; public bool HasFocus; public V2 Focus;
+        public bool Interrupted; public Node LayFrom; public bool HasUp; public V2 UpOverride; public bool HasFocus; public V2 Focus; public bool HasLook; public V2 Look;
         public V2 GrabTarget; public bool Wiggle; public float PauseT, WhirlT; public bool ClimbBack, Balloon;
 
         public float H0 { get { return (G != null && G.IsHouse ? 6 : 10) * S; } }     // a house spider is slung low between high knees
@@ -789,11 +789,14 @@ namespace DeskSpider
                 }
                 bool raised = (Display && L.Pair <= 1 || LungeT > 0 && L.Pair == 0) && Mode == SMode.Walk && !Limp;
                 bool focusLeg = (HasFocus && L.Pair == 0 || raised) && Mode == SMode.Walk && !Limp;
-                if (focusLeg || (L.Twitch > 0 && Mode == SMode.Walk))
+                // idly watching something: the front pair lifts a little and points at it, feelers twitching
+                bool lookLeg = HasLook && !focusLeg && L.Pair == 0 && Mode == SMode.Walk && !Limp && RouteDone;
+                if (focusLeg || lookLeg || (L.Twitch > 0 && Mode == SMode.Walk))
                 {
                     L.Planted = false; L.Stepping = false;
                     V2 ft;
-                    if (raised) ft = L.Hip + F * ((L.Pair == 0 ? 13 : 9) * S) + U * ((L.Pair == 0 ? 15 : 8) * S) + F * ((float)Math.Sin(time * 9 + i) * 2 * S);
+                    if (lookLeg) { V2 ld = Look - L.Hip; ld = ld.Len > 1 ? ld.Norm() : F; ft = L.Hip + ld * (reach * 0.8f) + U * (3 * S) + U.Right() * ((float)Math.Sin(time * 13 + i * 2) * 1.5f * S); }
+                    else if (raised) ft = L.Hip + F * ((L.Pair == 0 ? 13 : 9) * S) + U * ((L.Pair == 0 ? 15 : 8) * S) + F * ((float)Math.Sin(time * 9 + i) * 2 * S);
                     else if (focusLeg) ft = Focus + F * (side * 2 * S) + U.Right() * ((float)Math.Sin(time * 22 + i) * 3 * S);
                     else { ft = L.Hip + F * (12 * S) + U * (8 * S) + U * ((float)Math.Sin(time * 30) * 2 * S); L.Twitch -= dt; }
                     V2 hd = ft - L.Hip; if (hd.Len > reach) ft = L.Hip + hd.Norm() * reach;
@@ -2272,7 +2275,7 @@ namespace DeskSpider
             UpdateFlies(dt);
             Sp.Update(dt);
             if (FlyStream > 0) { flyStreamAcc += dt * FlyStream / 60f; if (flyStreamAcc >= 1) { int n = (int)flyStreamAcc; flyStreamAcc -= n; ReleaseFlies(n); } }
-            Sp.UpdateShed(dt); UpdateHusks(dt); UpdateGrowth(dt); UpdateBrood(dt); UpdateMale(dt); UpdateWeatherMood(dt); UpdateDrips(dt); UpdateDrives(dt); UpdatePlaces(dt); UpdateReactions(dt); UpdateAnts(dt);
+            Sp.UpdateShed(dt); UpdateHusks(dt); UpdateGrowth(dt); UpdateBrood(dt); UpdateMale(dt); UpdateWeatherMood(dt); UpdateDrips(dt); UpdateDrives(dt); UpdatePlaces(dt); UpdateReactions(dt); UpdateAnts(dt); UpdateGlance(dt);
             Br.Update(dt);
             NetUpdate(dt);
 #if !MAC

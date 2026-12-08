@@ -178,6 +178,20 @@ namespace DeskSpider
             }
         }
 
+        // a local pluck: threads within r of a point are flicked sideways, and the verlet carries the shiver outward;
+        // the hub feels a faint echo of it
+        public void PluckAt(Web w, V2 at, V2 dir, float amp, float r)
+        {
+            if (w == null) return;
+            foreach (var n in w.Nodes)
+            {
+                if (!n.Active || n.Pinned || n.Held) continue;
+                float d = V2.Dist(n.P, at); if (d > r) continue;
+                n.P += dir * (amp * (1 - d / r));
+            }
+            FlexWeb(w, dir, amp * 0.18f);
+        }
+
         // ---------------- site memory: places that gave nothing are avoided for a while
         class Avoid { public V2 P; public float Until; }
         List<Avoid> avoids = new List<Avoid>();

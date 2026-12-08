@@ -1452,6 +1452,7 @@ namespace DeskSpider
                     if (!goOk) { Abort(w); yield break; }
                 }
             }
+            if (w.Damaged) { yield return MendBuild(w); if (sp.Interrupted) yield break; }
             if (w.Tangle)
             {
                 yield return BuildTangle(w);
@@ -1494,6 +1495,7 @@ namespace DeskSpider
             {
                 int k = w.Advanced ? RadialOrder(k0, kk, nR) : (k0 + kk) % nR;
                 if (laid[k]) continue;
+                if (w.Damaged) { yield return MendBuild(w); if (sp.Interrupted) yield break; }
                 if (!w.Verts[0].Pinned && !w.Verts[0].Active) { Abort(w); yield break; }
                 Node rk = w.RadEnd[k];
                 if (!rk.Active && !rk.Pinned) continue;
@@ -1513,6 +1515,7 @@ namespace DeskSpider
             Node cur = null;
             foreach (var s in w.Spiral)
             {
+                if (w.Damaged) { yield return MendBuild(w); if (sp.Interrupted) yield break; cur = null; State = "build-spiral"; }
                 if (!w.Verts[0].Pinned && !w.Verts[0].Active) { Abort(w); yield break; }
                 if (!s.A.Active || !s.B.Active || s.Broken) continue;
                 if (cur != s.A)
@@ -1531,6 +1534,7 @@ namespace DeskSpider
             }
             }
             if (w.Advanced) foreach (var a in w.Aux) g.EatSilk(a);      // the last of the scaffolding
+            if (w.Damaged) { yield return MendBuild(w); if (sp.Interrupted) yield break; }
             w.Building = false; w.Complete = true; BuildingWeb = null; w.BuiltT = g.Time;
             g.Journal.Count("webs"); g.Journal.Milestone("first_web", "First web");
             if (w.Tangle) g.Journal.Milestone("first_tangle", "First tangle web");
@@ -1538,6 +1542,12 @@ namespace DeskSpider
             if (w.Variant.Contains("sector")) g.Journal.Milestone("first_sector", "First web with an open sector");
             foreach (var nd in w.Nodes) if (nd.Active || nd.Pinned) { nd.Home = nd.P; nd.HasHome = true; }
             if (Usable(w)) MyWeb = w;
+            if (MyWeb == w && w.Damaged)
+            {
+                M.Log("BUILD: finished; now patching the sticky silk that broke while building");
+                yield return w.Advanced ? RepairAdvanced(w) : Repair(w);
+                if (sp.Interrupted) yield break;
+            }
             if (MyWeb == w) { yield return GoNode(w.Hub, 60); }
         }
 
@@ -2179,7 +2189,8 @@ namespace DeskSpider
             if (Debug && FrameNo % 30 == 0 && File.Exists(Path.Combine(Plat.DataDir, "break.flag")))
             {
                 File.Delete(Path.Combine(Plat.DataDir, "break.flag"));
-                if (Br.MyWeb != null) { int n = 0; foreach (var sp2 in Br.MyWeb.Springs) if (sp2.Active && M.Chance(0.12f)) { Break(sp2); n++; } M.Log("DEBUG broke " + n); }
+                var bw = Br.BuildingWeb ?? Br.MyWeb;
+                if (bw != null) { int n = 0; foreach (var sp2 in bw.Springs) if (sp2.Active && M.Chance(0.12f)) { Break(sp2); n++; } M.Log("DEBUG broke " + n); }
             }
             dbgT -= dt;
             if (Debug && dbgT <= 0)

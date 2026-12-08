@@ -342,6 +342,7 @@ namespace DeskSpider
             foreach (var c in w.Chords)
             {
                 if (sp.Interrupted) yield break;
+                if (w.Damaged) { yield return MendBuild(w); if (sp.Interrupted) yield break; State = "build-tangle"; }
                 Node a = c[0].A, b = c[1].B;
                 if ((!a.Active && !a.Pinned) || (!b.Active && !b.Pinned)) continue;
                 yield return GoNode(a, 80);

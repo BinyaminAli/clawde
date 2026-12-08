@@ -370,6 +370,32 @@ namespace DeskSpider
             g.FlexWeb(w, sp.U, 0.5f);
         }
 
+        // Something tore the web while it was still going up. A spider notices through its feet: before adding more it
+        // goes back and re-lays the structural lines that broke (frame, spokes, retreat lines), so it never builds on
+        // top of a hole. Broken bits of sticky spiral are left for the normal repair once the web is finished.
+        IEnumerator MendBuild(Web w)
+        {
+            var lists = new List<List<Spring>>();
+            if (w.Frame != null) foreach (var l in w.Frame) if (l != null) lists.Add(l);
+            foreach (var l in w.Radials) lists.Add(l);
+            lists.Add(w.HubLines);
+            int n = 0; string was = State;
+            foreach (var l in lists)
+                for (int i = 0; i < l.Count; i++)
+                {
+                    if (!l[i].Broken || l[i].Repaired) continue;
+                    if (n++ == 0) { M.Log("BUILD: a line broke while building; mending it before carrying on"); g.Think("hey, my web!", 2); State = "repair"; }
+                    yield return Relay(w, l, i);
+                    if (sp.Interrupted) yield break;
+                }
+            bool left = false;
+            foreach (var s in w.Spiral) if (s.Broken && !s.Repaired) left = true;
+            foreach (var c in w.Chords) foreach (var s in c) if (s.Broken && !s.Repaired) left = true;
+            w.Damaged = left;
+            if (n > 0) M.Log("BUILD: mended " + n + " line" + (n == 1 ? "" : "s") + ", carrying on");
+            State = was;
+        }
+
         IEnumerator Relay(Web w, List<Spring> list, int idx)
         {
             var b = list[idx];

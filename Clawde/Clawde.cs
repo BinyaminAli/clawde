@@ -329,6 +329,7 @@ namespace DeskSpider
         public List<Node> Nodes = new List<Node>();
         public List<Spring> Springs = new List<Spring>();
         public Node Hub; public bool Complete, Damaged, Building, Dragline; public float Age, Life = -1;
+        public List<Seg> Floors = new List<Seg>();               // the solid surfaces it's tied to: its silk can lie on them, not pass through
         public bool Asleep; public float StillT;                 // a web at rest isn't simulated until something disturbs it
         public float BuiltT = -1, LastCatchT = -1, DecayT, Idle; public List<V2> Deco; public int DecoN; public int Catches; public bool Abandoned; public float Tenure = M.R(900, 2400);
         public string NetId; public int NextSid;
@@ -2728,6 +2729,23 @@ namespace DeskSpider
                     float corr = (L - s.Rest) / L / (wa + wb) * 0.9f;
                     s.A.P += d * (corr * wa); s.B.P -= d * (corr * wb);
                 }
+            // silk can't pass through what it's tied to: a sheet anchored to the taskbar or a window edge lies on it
+            // (and the spider can still walk to it) instead of sagging through into where nothing can reach
+            foreach (var w in Webs)
+            {
+                if (w.Asleep || w.Floors.Count == 0) continue;
+                foreach (var n in w.Nodes)
+                {
+                    if (!n.Active || n.Pinned || n.Held) continue;
+                    foreach (var f in w.Floors)
+                    {
+                        float al = f.Along(n.P); if (al < f.A - 1 || al > f.B + 1) continue;
+                        float off = f.Off(n.P);
+                        if (off >= 0.5f || off < -40) continue;
+                        V2 push = f.N * (0.5f - off); n.P += push; n.PP += push;
+                    }
+                }
+            }
         }
 
         public static float Now;
@@ -2740,6 +2758,16 @@ namespace DeskSpider
             sleepT -= dt; if (sleepT > 0) return; sleepT = 0.5f;
             foreach (var w in Webs)
             {
+                if (!w.Asleep && !w.Dragline)
+                {
+                    w.Floors.Clear();
+                    foreach (var n in w.Nodes)
+                    {
+                        if (!n.Pinned || !n.Active) continue;
+                        int si = World.FindSeg(n.Hwnd, n.Side, n.P);
+                        if (si >= 0 && !w.Floors.Contains(World.Segs[si])) w.Floors.Add(World.Segs[si]);
+                    }
+                }
                 if (w.Dragline || w.Building || (!w.Complete && !w.Abandoned)) { w.Asleep = false; w.StillT = 0; continue; }
                 float l = float.MaxValue, t = float.MaxValue, r = float.MinValue, b = float.MinValue, mv = 0;
                 foreach (var n in w.Nodes)

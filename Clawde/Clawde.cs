@@ -428,7 +428,7 @@ namespace DeskSpider
                 if (r != null && r.Count == 1) Rest = r[0];
                 Route = null; RouteDone = true; RouteFailed = r == null; return;
             }
-            Route = r; RI = 0; RS = 0; RouteDone = false; RouteFailed = false; Speed = speed * S * G.Vigor; Air = air;
+            Route = r; RI = 0; RS = 0; RouteDone = false; RouteFailed = false; Speed = speed * S * G.Vigor * G.SpeciesPace; Air = air;
         }
 
         void TrackWp(Waypoint w, bool moveBody)
@@ -770,7 +770,7 @@ namespace DeskSpider
                     if (!L.Tgt.Valid()) L.Stepping = false;
                     else
                     {
-                        L.T += dt / (G != null && G.IsHouse ? 0.07f : 0.11f);
+                        L.T += dt / (G != null ? G.StepTime : 0.11f);
                         V2 to = L.Tgt.Pos(); float e = M.Smooth(L.T);
                         L.Foot = V2.Lerp(L.From, to, e) + U * ((float)Math.Sin(Math.PI * Math.Min(1, L.T)) * 5 * S);
                         if (L.T >= 1) { L.Stepping = false; L.Planted = true; L.At = L.Tgt; L.Foot = to; }
@@ -1284,7 +1284,7 @@ namespace DeskSpider
                 }
                 if (g.Online && raidCd <= 0)
                 {
-                    raidCd = M.R(60, 120);
+                    raidCd = M.R(60, 120) * (1 - 0.5f * g.Araneophagy);   // spider-eaters go looking for trouble
                     var target = PickRaidTarget();
                     if (target != null) { raidCd = M.R(150, 320); yield return Raid(target); continue; }
                 }
@@ -1799,7 +1799,24 @@ namespace DeskSpider
                 if (!claimOk) { f.Taken = false; f.Dead = true; yield break; }
             }
             float t = 0;
-            if (!larder)
+            if (!larder && g.IsHouse)
+            {
+                // a house spider doesn't wrap: it bites, hangs on while the venom works, then drags the prey home
+                sp.LungeT = 0.25f;
+                float hold = f.Kind == "moth" ? 2.2f : f.Kind == "gnat" ? 0.5f : 1.2f;
+                g.Track("holding on", () => State == "hunt" && t < hold ? t / hold : -1);
+                while (t < hold)
+                {
+                    if (f.Sp == null || sp.Interrupted) { f.Taken = false; sp.HasFocus = false; yield break; }
+                    sp.HasFocus = true; sp.Focus = f.P; sp.Wiggle = ((int)(t * 6)) % 2 == 0;
+                    t += g.Dt; yield return null;
+                }
+                sp.Wiggle = false;
+                w.Catches++; w.LastCatchT = g.Time; w.Idle = 0; w.Wear = Math.Min(1, w.Wear + 0.02f);
+                State = "drag";
+                M.Log("HUNT: bit the " + f.Kind + " and drags it back to the funnel");
+            }
+            else if (!larder)
             {
                 sp.LungeT = 0.25f;                                   // venomous bite first, then the wrap
                 float wrapT = f.Kind == "moth" ? 3.6f : f.Kind == "gnat" ? 1.1f : 2.2f;
@@ -1827,8 +1844,9 @@ namespace DeskSpider
             {
                 if (g.Online && f.NetId >= 0) g.Send(new Dictionary<string, object> { { "type", "carry_fly" }, { "fly", f.NetId } });
                 f.Sp = null; f.Carried = true; sp.HasFocus = false;
-                yield return GoNode(w.Hub, 55);
+                yield return GoNode(w.Hub, g.IsHouse ? 70 : 55);
                 if (sp.Interrupted) yield break;
+                State = "hunt";
             }
             float eatT = f.Kind == "moth" ? 6.5f : f.Kind == "gnat" ? 2f : 4f;
             g.Track("eating the " + f.Kind, () => State == "hunt" && !f.Dead ? t / eatT : -1);

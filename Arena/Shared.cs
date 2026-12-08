@@ -17,7 +17,7 @@ namespace SpiderShared
         // physics
         public static double Gravity = 1500;          // px/s^2, spider bodies
         public static double SilkGravity = 120;       // px/s^2, silk nodes
-        public static double WalkSpeed = 75;          // px/s at scale 1, nominal
+        public static double WalkSpeed = 120;         // px/s at scale 1, nominal (spiders scurry: real ones cover several body lengths a second)
         public static double RushSpeed = 160;         // px/s, maximum sustained speed
         public static double MaxSpeed = 2600;         // px/s, anything faster is a teleport
         public static double BodyRadius = 11;         // collision radius used for spider/spider contact (scale independent)

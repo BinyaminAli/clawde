@@ -144,7 +144,7 @@ namespace DeskSpider
                         if (!Br.AtHub) { if (mt > (mInvited ? 150 : 70)) { M.Log("MATE: no answer from the female, the male gives up"); MaleLeave(); } break; }
                         mDecided = true;
                         // an invited male is welcome unless she is starving; a chance visitor has to be lucky
-                        bool receptive = mInvited ? Energy > 20 : (Energy > 40 && SacsLeft <= 0 && !M.Chance(0.25f));
+                        bool receptive = mInvited ? Energy > 20 : (Energy > 40 && SacsLeft <= 0 && !M.Chance(0.25f + 0.25f * Araneophagy));
                         if (!receptive)
                         {
                             Think("go away!"); M.Log("MATE: she isn't receptive and rushes at him" + (Energy <= 40 ? " (hungry)" : ""));
@@ -322,7 +322,7 @@ namespace DeskSpider
             float t = 0;
             while (sp.Mode != SMode.Walk && t < 3)
             {
-                if (g.Male != null && V2.Dist(sp.Pos, g.Male.Pos) < 16 * sp.S) { if (M.Chance(0.3f)) { g.MaleEaten(); break; } }
+                if (g.Male != null && V2.Dist(sp.Pos, g.Male.Pos) < 16 * sp.S) { if (M.Chance(0.3f + 0.4f * g.Araneophagy)) { g.MaleEaten(); break; } }
                 t += g.Dt; yield return null;
             }
             sp.HasFocus = false;
@@ -351,7 +351,7 @@ namespace DeskSpider
                 if (g.Male != null && V2.Dist(sp.Pos, g.Male.Pos) < 16 * sp.S)
                 {
                     sp.LungeT = 0.25f;
-                    if (M.Chance(0.3f)) { g.MaleEaten(); yield return Wait(1.5f); yield break; }
+                    if (M.Chance(0.3f + 0.4f * g.Araneophagy)) { g.MaleEaten(); yield return Wait(1.5f); yield break; }
                 }
                 t += g.Dt; yield return null;
             }

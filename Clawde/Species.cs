@@ -27,6 +27,11 @@ namespace DeskSpider
         public static int[] SpeciesColor(string s) { return s == "cobweb" ? new[] { 128, 92, 64 } : s == "cellar" ? new[] { 214, 196, 160 } : s == "jumper" ? new[] { 120, 124, 138 } : new[] { 217, 119, 87 }; }
         public static string NormSpecies(string s) { return s == "cobweb" || s == "jumper" || s == "cellar" ? s : "orb"; }
         public float SpeciesSize { get { return IsHouse ? 1.2f : IsCellar ? 0.85f : 1f; } }
+        // how readily it treats other spiders as food: house spiders and cellar spiders are notorious spider-eaters
+        // how fast it gets about, on top of its size: real spiders are quick, house spiders startlingly so
+        public float SpeciesPace { get { return IsHouse ? 1.8f : IsCellar ? 1.25f : IsJumper ? 1.6f : 1.5f; } }
+        public float StepTime { get { return IsHouse ? 0.06f : IsCellar ? 0.1f : 0.075f; } }
+        public float Araneophagy { get { return IsHouse ? 1f : IsCellar ? 0.85f : IsJumper ? 0.5f : 0; } }
 
         // household spiders of another kind that the user brought in (they live alongside the family, never fight)
         public HashSet<string> Adopted = new HashSet<string>();

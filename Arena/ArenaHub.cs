@@ -32,7 +32,7 @@ namespace SpiderArena
         public Dictionary<string, object> State; public double StateT = -99;
         public double X, Y, VX, VY, FX = 1, FY;
         public int OnWebOwner = -1; public string OnWeb;
-        public double Health = Rules.MaxHealth, Stamina = Rules.MaxStamina, Energy = 80, KoUntil = -1, LastAttack = -99, LastCut = -99;
+        public double Health = Rules.MaxHealth, Stamina = Rules.MaxStamina, Energy = 80, KoUntil = -1, LastAttack = -99, LastCut = -99, FedOnT = -999;
         public Dictionary<string, HWeb> Webs = new Dictionary<string, HWeb>();
         public Dictionary<string, int> KnownWebs = new Dictionary<string, int>();   // "owner:web" -> version last delivered
         public Dictionary<int, string> Sensing = new Dictionary<int, string>();     // peer id -> current sense
@@ -466,6 +466,7 @@ namespace SpiderArena
                         var d = Copy(m, "peer_event", c.Id); d["sense"] = s; Send(o, d);
                     }
                     break;
+                case "feed_on": FeedOn(c, J.I(m, "victim", -1)); break;
                 case "spawn_fly": flyTimer = 0; break;
                 case "spawn_flies":
                     {
@@ -600,6 +601,22 @@ namespace SpiderArena
             c.Energy = Math.Min(Rules.MaxEnergy, c.Energy + gain);
             var msg = new Dictionary<string, object> { { "type", "fly_eaten" }, { "fly", f.Id }, { "by", c.Id }, { "energy", gain } };
             foreach (var o in clients) if (o == c || (o.Hello && f.WebOwner == o.Id) || (o.Hello && Sense(o, c) != null)) Send(o, msg);
+        }
+
+        // A spider that has knocked another out may feed on it (house spiders, cellar spiders and jumpers all eat
+        // spiders). The victim isn't killed - it's somebody's program - but it stays down a good while longer.
+        static void FeedOn(Client c, int victim)
+        {
+            var v = ById(victim);
+            if (v == null || v == c || !v.Ko || c.Ko) { Reject(c, "feed_on", "not down"); return; }
+            if (Dist(c.X, c.Y, v.X, v.Y) > Rules.AttackReach * 1.6) { Reject(c, "feed_on", "out of reach"); return; }
+            if (T - v.FedOnT < Rules.KoTime * 2) { Reject(c, "feed_on", "already eaten"); return; }
+            v.FedOnT = T; v.KoUntil = Math.Max(v.KoUntil, T) + 15;
+            double gain = Rules.FlyEnergy * 2.5;
+            c.Energy = Math.Min(Rules.MaxEnergy, c.Energy + gain);
+            Send(c, new Dictionary<string, object> { { "type", "fed_on" }, { "victim", v.Id }, { "energy", gain } });
+            Send(v, new Dictionary<string, object> { { "type", "eaten_by" }, { "by", c.Id } });
+            Log(c.Name + " feeds on " + v.Name);
         }
 
         // ------------------------------------------------------------ biology

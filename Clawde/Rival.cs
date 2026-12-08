@@ -240,6 +240,8 @@ namespace DeskSpider
                 case "peer_web_remove": Foreign.Remove(J.I(m, "owner", -1) + ":" + J.S(m, "web")); break;
                 case "world": WorldMsg(m); break;
                 case "damage": DamageMsg(m); break;
+                case "fed_on": Br.FedOnResult = 1; break;
+                case "eaten_by": M.Log("was fed on by " + RivalName(J.I(m, "by", -1)) + " while knocked out"); Think("ow...", 3); Journal.Note("Was nearly eaten by " + RivalName(J.I(m, "by", -1))); break;
                 case "web_damage": WebDamage(m); break;
                 case "claim_result": ClaimResults[J.I(m, "fly", -1)] = J.B(m, "ok") ? 1 : 0; break;
                 case "fly_caught": break;   // the world message carries the same information
@@ -257,7 +259,7 @@ namespace DeskSpider
                     if (J.B(m, "fended")) { Sp.LungeT = 0.25f; M.Log("fended off the wasp's sting and bit it (" + J.S(m, "outcome") + ")"); }
                     else M.Log("bit the creature " + J.I(m, "creature", -1) + " (" + J.S(m, "outcome") + ")");
                     break;
-                case "reject": if (Debug) M.Log("rejected " + J.S(m, "ref") + ": " + J.S(m, "reason")); break;
+                case "reject": if (J.S(m, "ref") == "feed_on") Br.FedOnResult = 0; if (Debug) M.Log("rejected " + J.S(m, "ref") + ": " + J.S(m, "reason")); break;
             }
         }
 
@@ -833,8 +835,12 @@ namespace DeskSpider
                     prio = 2; mood = "avoid"; return Avoid(r);
                 }
             }
-            // a rare predatory stalk of a weaker, unaware spider
-            if (vis && d > 150 && d < 340 && adv > 1.7f && g.Energy < 55 && V2.Dot(r.Fwd, (sp.Pos - r.Pos).Norm()) < 0 && M.Chance(0.04f))
+            // spider-eaters see another spider as a meal: they go for it outright when it's close and they're stronger
+            float pred = g.Araneophagy;
+            if (pred > 0 && vis && d < 160 && adv > 1.25f - 0.35f * pred && g.Energy < 90 && g.Stamina > 40)
+            { prio = 3; mood = "prey on"; return Fight(r, false); }
+            // a predatory stalk of a weaker, unaware spider: rare for most, routine for the spider-eaters
+            if (vis && d > 150 && d < 340 + 200 * pred && adv > 1.7f - 0.6f * pred && g.Energy < 55 + 35 * pred && V2.Dot(r.Fwd, (sp.Pos - r.Pos).Norm()) < 0 && M.Chance(0.04f + 0.3f * pred))
             { prio = 1; mood = "stalk"; return Stalk(r); }
             return null;
         }
@@ -926,6 +932,35 @@ namespace DeskSpider
             if (why == "timeout") r.CalmUntil = g.Time + 10;
             sp.HasFocus = false;
             M.Log("fight over: " + why + " (hp " + (int)g.Health + ", rival condition " + r.Condition.ToString("0.00") + ")");
+            if (why == "rival ko" && g.Araneophagy > 0 && !g.IsKin(r.Id)) yield return FeedOnSpider(r);
+        }
+
+        // the beaten spider is food: bite in and feed while it lies stunned
+        public int FedOnResult = -1;
+        IEnumerator FeedOnSpider(Rival r)
+        {
+            State = "feed-spider";
+            if (V2.Dist(sp.Pos, r.Pos) > 25 * sp.S && StartToward(r.Pos, 140))
+                while (!sp.RouteDone) { if (sp.Interrupted || !r.Ko) yield break; yield return null; }
+            if (!r.Ko || V2.Dist(sp.Pos, r.Pos) > (float)Rules.AttackReach * 1.5f) yield break;
+            FaceToward(r.Pos); sp.LungeT = 0.25f;
+            FedOnResult = -1;
+            g.Send(new Dictionary<string, object> { { "type", "feed_on" }, { "victim", r.Id } });
+            float t = 0; while (FedOnResult < 0 && t < 1.5f) { t += g.Dt; yield return null; }
+            if (FedOnResult != 1) yield break;
+            M.Log("PREDATOR: feeding on " + r.Name); g.Think("spider for dinner", 3);
+            g.Journal.Count("ate_spider"); g.Journal.Milestone("first_spider_meal", "Ate another spider");
+            t = 0; float dur = M.R(7, 11);
+            g.Track("feeding on " + r.Name, () => State == "feed-spider" ? t / dur : -1);
+            while (t < dur)
+            {
+                if (sp.Interrupted) break;
+                sp.HasFocus = true; sp.Focus = r.Pos; sp.Wiggle = ((int)(t * 2)) % 3 == 0;
+                t += g.Dt; yield return null;
+            }
+            sp.Wiggle = false; sp.HasFocus = false;
+            g.AddGrowth(2f);
+            r.CalmUntil = g.Time + 30;
         }
 
         IEnumerator Search(Rival r)
@@ -1046,7 +1081,7 @@ namespace DeskSpider
                 if (g.Time - r.SeenT > 3) break;
                 float d = V2.Dist(sp.Pos, r.Pos);
                 bool watched = V2.Dot(r.Fwd, (sp.Pos - r.Pos).Norm()) > 0.4f;
-                if (d < 110 && !watched && Advantage(r) > 1.5f) { Prio = 3; Mood = "fight"; yield return Fight(r, true); yield break; }
+                if (d < 110 && !watched && Advantage(r) > 1.5f - 0.5f * g.Araneophagy) { Prio = 3; Mood = "fight"; yield return Fight(r, true); yield break; }
                 if (!watched && d > 140 && sp.RouteDone) StartToward(r.Pos + (sp.Pos - r.Pos).Norm() * 120, 80);
                 if (watched && !sp.RouteDone) { yield return Wait(0.1f); }   // freeze when looked at (only between hops)
                 t += g.Dt; yield return null;

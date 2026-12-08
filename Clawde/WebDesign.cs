@@ -330,6 +330,27 @@ namespace DeskSpider
         }
 
         // while laying the sticky spiral: the scaffold outside the current row is no longer needed, eat it
+        // whatever temporary spiral is left when the sticky spiral is done: she walks to it, cuts it and eats it,
+        // a stretch at a time. Nothing just vanishes.
+        IEnumerator ClearScaffold(Web w)
+        {
+            string was = State; State = "clear-scaffold";
+            for (int guard = 0; guard < 80; guard++)
+            {
+                Spring near = null; float bd = float.MaxValue;
+                foreach (var a in w.Aux) if (a.Active) { float d = V2.Dist((a.A.P + a.B.P) * 0.5f, sp.Pos); if (d < bd) { bd = d; near = a; } }
+                if (near == null) break;
+                Node to = V2.Dist(near.A.P, sp.Pos) < V2.Dist(near.B.P, sp.Pos) ? near.A : near.B;
+                if (bd > 30 * sp.S) { yield return GoNode(to, 70); if (sp.Interrupted) { State = was; yield break; } if (!goOk) { g.EatSilk(near); continue; } }
+                sp.Wiggle = true;
+                var bite = new List<Spring>(); foreach (var a in w.Aux) if (a.Active && V2.Dist((a.A.P + a.B.P) * 0.5f, sp.Pos) < 40 * sp.S) bite.Add(a);
+                if (bite.Count == 0) bite.Add(near);
+                foreach (var a in bite) { g.EatSilk(a); yield return Wait(0.12f); if (sp.Interrupted) { sp.Wiggle = false; State = was; yield break; } }
+                sp.Wiggle = false;
+            }
+            State = was;
+        }
+
         void EatAuxOutside(Web w, float r)
         {
             foreach (var a in w.Aux)
@@ -372,6 +393,55 @@ namespace DeskSpider
             M.Log("REPAIR: done, the web is whole again");
             g.Journal.Count("repairs");
             g.Think("good as new");
+        }
+
+        // Finishing: a newly built web hangs slack where gravity and her own weight have pulled it. She goes round the
+        // frame, hauling in line at each anchor, which shortens the strands nearest it (frame and spokes most, the
+        // stretchy capture spiral a little), then tests the result from the hub. Real rest lengths change.
+        IEnumerator FinishTension(Web w)
+        {
+            if (w == null || w.Hub == null || w.Tangle) yield break;
+            string was = State; State = "tension";
+            M.Log("FINISH: going round the web pulling it taut");
+            var stops = new List<Node>();
+            foreach (var v in w.Verts) if (v.Active || v.Pinned) stops.Add(v);
+            if (stops.Count > 6) { var keep = new List<Node>(); for (int i = 0; i < 6; i++) keep.Add(stops[i * stops.Count / 6]); stops = keep; }
+            // each strand belongs to the stop nearest its middle
+            var share = new Dictionary<Node, List<Spring>>(); foreach (var st in stops) share[st] = new List<Spring>();
+            foreach (var sg in w.Springs)
+            {
+                if (!sg.Active || sg.Kind == 3 || w.Aux.Contains(sg)) continue;
+                V2 mid = (sg.A.P + sg.B.P) * 0.5f; Node best = null; float bd = float.MaxValue;
+                foreach (var st in stops) { float d = V2.Dist(st.P, mid); if (d < bd) { bd = d; best = st; } }
+                if (best != null) share[best].Add(sg);
+            }
+            foreach (var st in stops)
+            {
+                yield return GoNode(st, 85);
+                if (sp.Interrupted) { State = was; yield break; }
+                if (!goOk) continue;
+                var list = share[st]; float[] from = new float[list.Count], to = new float[list.Count];
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var sg = list[i]; float L = V2.Dist(sg.A.P, sg.B.P);
+                    from[i] = sg.Rest; to[i] = Math.Min(sg.Rest, L * (sg.Kind == 2 ? 0.99f : 0.96f));
+                }
+                sp.Wiggle = true; float t = 0, dur = 0.7f;
+                while (t < dur)
+                {
+                    if (sp.Interrupted) { sp.Wiggle = false; State = was; yield break; }
+                    float k = t / dur; k = k * k * (3 - 2 * k);
+                    for (int i = 0; i < list.Count; i++) if (list[i].Active) list[i].Rest = from[i] + (to[i] - from[i]) * k;
+                    t += g.Dt; yield return null;
+                }
+                sp.Wiggle = false;
+            }
+            yield return GoNode(w.Hub, 70);
+            if (sp.Interrupted) { State = was; yield break; }
+            yield return Wait(0.6f);                                   // let it settle
+            g.FlexWeb(w, sp.U, 0.35f);                                 // and test it
+            yield return Wait(0.8f);
+            State = was;
         }
 
         // After a repair the old strands around the damage are still sagging, and new strands were tied at the sagged

@@ -400,6 +400,7 @@ namespace DeskSpider
         public bool Rope; public V2 RopeP; public IntPtr RopeH; public int RopeSide; public Node RopeNode; public float RopeLen; public int RopeMode;
         public bool RouteDrop; float settle, unsupported, anchorCheck, payoutExtra, time;
         public bool Interrupted; public Node LayFrom; public bool HasUp; public V2 UpOverride; public bool HasFocus; public V2 Focus; public bool HasLook; public V2 Look; public float Tilt, Shimmy; float tiltS, shimS;
+        public bool Pondering;      // weighing up where to build: a foreleg to the chin, palps working
         // no neck: to look at something a spider turns and pitches its whole body, legs staying planted
         float pitchS, liftS;
         public V2 GrabTarget; public bool Wiggle; public float PauseT, WhirlT; public bool ClimbBack, Balloon;
@@ -846,12 +847,19 @@ namespace DeskSpider
                 bool raised = (Display && L.Pair <= 1 || LungeT > 0 && L.Pair == 0) && Mode == SMode.Walk && !Limp;
                 bool focusLeg = (HasFocus && L.Pair == 0 || raised) && Mode == SMode.Walk && !Limp;
                 // idly watching something: the front pair lifts a little and points at it, feelers twitching
-                bool lookLeg = HasLook && !focusLeg && L.Pair == 0 && Mode == SMode.Walk && !Limp && RouteDone;
-                if (focusLeg || lookLeg || (L.Twitch > 0 && Mode == SMode.Walk))
+                // pondering: the near foreleg comes up under the head and strokes slowly back and forth, like a chin-scratch
+                bool chinLeg = Pondering && !focusLeg && L.Pair == 0 && L.Near && Mode == SMode.Walk && !Limp && RouteDone;
+                bool lookLeg = HasLook && !focusLeg && !chinLeg && L.Pair == 0 && Mode == SMode.Walk && !Limp && RouteDone;
+                if (focusLeg || lookLeg || chinLeg || (L.Twitch > 0 && Mode == SMode.Walk))
                 {
                     L.Planted = false; L.Stepping = false;
                     V2 ft;
-                    if (lookLeg) { V2 ld = Look - L.Hip; ld = ld.Len > 1 ? ld.Norm() : F; ft = L.Hip + ld * (reach * 0.8f) + U * (3 * S) + U.Right() * ((float)Math.Sin(time * 13 + i * 2) * 1.5f * S); }
+                    if (chinLeg)
+                    {
+                        float stroke = (float)Math.Sin(time * 2.6f + Math.Sin(time * 0.7f) * 1.5f);
+                        ft = Pos + BobOff + bU * liftS + bF * ((8.5f + 2.2f * stroke) * S) - bU * ((1.2f + 0.6f * (float)Math.Abs(stroke)) * S);
+                    }
+                    else if (lookLeg) { V2 ld = Look - L.Hip; ld = ld.Len > 1 ? ld.Norm() : F; ft = L.Hip + ld * (reach * 0.8f) + U * (3 * S) + U.Right() * ((float)Math.Sin(time * 13 + i * 2) * 1.5f * S); }
                     else if (raised) ft = L.Hip + F * ((L.Pair == 0 ? 13 : 9) * S) + U * ((L.Pair == 0 ? 15 : 8) * S) + F * ((float)Math.Sin(time * 9 + i) * 2 * S);
                     else if (focusLeg) ft = Focus + F * (side * 2 * S) + U.Right() * ((float)Math.Sin(time * 22 + i) * 3 * S);
                     else { ft = L.Hip + F * (12 * S) + U * (8 * S) + U * ((float)Math.Sin(time * 30) * 2 * S); L.Twitch -= dt; }
@@ -988,7 +996,7 @@ namespace DeskSpider
             c.Dot(Pos + F * (7.6f * s) + U * (1.4f * s), col, 0);
             c.Dot(Pos + F * (7.6f * s) - U * (1.4f * s), col, 0);
             c.Line(Pos + F * (8.6f * s) - U * (0.5f * s), Pos + F * (10.6f * s) - U * (2f * s), col, halo);
-            float pw = (float)Math.Sin(time * 3) * 0.8f * s;
+            float pw = (Pondering ? (float)Math.Sin(time * 9) * 1.6f : (float)Math.Sin(time * 3) * 0.8f) * s;
             V2 pb = Pos + F * (8 * s);
             V2 pm = pb + F * (3 * s) + U * (1.5f * s + pw);
             V2 pt = pm + F * (2.5f * s) - U * (2.5f * s);
@@ -1029,7 +1037,7 @@ namespace DeskSpider
             c.Dot(e1 + hF * (0.5f * s) + hU * (0.5f * s), glint, 0); c.Dot(e2 + hF * (0.5f * s) + hU * (0.5f * s), glint, 0);
             c.Dot(head + hF * (3.4f * s) + hU * (3.6f * s), eye, 0); c.Dot(head + hF * (3.4f * s) - hU * (3.6f * s), eye, 0);
             // pedipalps, pale and waving
-            float pw = (float)Math.Sin(time * 5) * 0.9f * s;
+            float pw = (Pondering ? (float)Math.Sin(time * 11) * 1.5f : (float)Math.Sin(time * 5) * 0.9f) * s;
             uint palp = Canvas.Col(230, 235, 230, 220);
             c.Line(head + hF * (5 * s) + hU * (0.8f * s), head + hF * (7 * s) + hU * (1.2f * s + pw), palp, 0);
             c.Line(head + hF * (5 * s) - hU * (0.8f * s), head + hF * (7 * s) - hU * (1.2f * s - pw), palp, 0);
@@ -1236,7 +1244,7 @@ namespace DeskSpider
         void Cleanup()
         {
             if (BuildingWeb != null) Abort(BuildingWeb);
-            LetGoAll(); sp.LayFrom = null; sp.HasUp = false; sp.HasFocus = false; sp.HasLook = false; sp.Tilt = 0; sp.Shimmy = 0; sp.Wiggle = false; sp.Limp = false; sp.Air = false; sp.Display = false; sp.Frozen = false; sp.ClimbBack = false; g.Trespassing = null;
+            LetGoAll(); sp.Pondering = false; sp.LayFrom = null; sp.HasUp = false; sp.HasFocus = false; sp.HasLook = false; sp.Tilt = 0; sp.Shimmy = 0; sp.Wiggle = false; sp.Limp = false; sp.Air = false; sp.Display = false; sp.Frozen = false; sp.ClimbBack = false; g.Trespassing = null;
             g.CastA = null; Prio = 0; Mood = "calm";
             foreach (var f in g.Flies)
             {
@@ -1413,14 +1421,33 @@ namespace DeskSpider
                 if (g.Fatigue > 0.7f && g.Hunger < 0.7f && M.Chance(0.6f)) { yield return Rest(); continue; }
                 // it looks around before committing: a cautious or hungry spider settles for the first decent spot,
                 // a bold, restless, well-fed one explores a good while and so knows of more (and bigger) places
-                int patience = (int)Math.Round(1 + 5 * g.Restless * (0.4f + g.Bold) * (1 - g.Hunger));
+                // and the bigger the web it has in mind, the longer it looks
+                int patience = (int)Math.Round((1 + 5 * g.Restless * (0.4f + g.Bold)) * (1 + 1.5f * Math.Max(0, Math.Log(g.Project / 250f))) * (1 - g.Hunger));
                 if (wanders >= patience || (wanders >= 1 && M.Chance((g.Light > 0.7f ? 0.12f : 0.3f) * (1.2f - 0.6f * g.Curiosity))))
                 {
                     var w = g.FindSite(sp, wanders >= patience + 3);
-                    if (w != null) { wanders = 0; yield return Build(w); continue; }
+                    // weigh up what it found before deciding (the more options, the longer)
+                    if (g.SiteNotes.Count > 0)
+                    {
+                        var opts = new List<V2>(); var ns = new List<SiteNote>(g.SiteNotes); ns.Sort((x, y) => y.Score.CompareTo(x.Score));
+                        foreach (var n in ns) { if (opts.Count >= 4) break; opts.Add(n.Hub); }
+                        yield return Ponder(opts, Math.Min(6, 1.5f + 0.8f * opts.Count) * (0.6f + 0.6f * g.Tidy));
+                        if (sp.Interrupted) continue;
+                    }
+                    // it holds out for something like what it had in mind, settling for less the longer it looks (or the hungrier it gets)
+                    float need = Math.Max(0, 0.55f - 0.05f * Math.Max(0, wanders - patience) - 0.5f * g.Hunger);
+                    if (w != null && g.LastFit < need)
+                    {
+                        M.Log("SURVEY: the best it knows is a poor fit (" + (int)(g.LastFit * 100) + "%); keeps looking");
+                        if (wanders > patience + 4) { g.ProjectTarget *= 0.85f; M.Log("PROJECT: lowering its sights to " + (int)g.ProjectTarget + "px"); }
+                        w = null;
+                    }
+                    if (w != null) { wanders = 0; g.ProjectTarget = -1; yield return Build(w); continue; }
+                    if (wanders > patience + 2 && g.ProjectTarget > 120) { g.ProjectTarget *= 0.8f; M.Log("PROJECT: nothing that size here (" + g.SiteWhy + "); lowering its sights to " + (int)g.ProjectTarget + "px"); }
                     if (wanders >= patience + 3) g.Explore(90);             // nothing it knows of will do: range further
                 }
                 if (wanders == 0) M.Log("SURVEY: looking around before building (patience " + patience + ", knows " + (int)g.KnownLength + "px of edges)");
+                if (g.Project > 500 && !g.Exploring) g.Explore(60);        // something big in mind: it ranges widely
                 wanders++;
                 yield return Wander();
             }
@@ -1670,10 +1697,12 @@ namespace DeskSpider
                 cur = s.B;
             }
             }
-            if (w.Advanced) foreach (var a in w.Aux) g.EatSilk(a);      // the last of the scaffolding
+            if (w.Advanced) { yield return ClearScaffold(w); if (sp.Interrupted) yield break; }   // the last of the scaffolding, cut and eaten where it hangs
             if (TornApart(w)) { yield return RestartBuild(w); yield break; }
             if (w.Damaged) { yield return MendBuild(w); if (sp.Interrupted) yield break; }
             buildRestarts = 0;
+            yield return FinishTension(w);
+            if (sp.Interrupted) yield break;
             w.Building = false; w.Complete = true; BuildingWeb = null; w.BuiltT = g.Time;
             g.Journal.Count("webs"); g.Journal.Milestone("first_web", "First web");
             g.BestWebCheck(w);

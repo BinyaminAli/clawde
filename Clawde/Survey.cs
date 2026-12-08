@@ -137,7 +137,7 @@ namespace DeskSpider
                 // test hooks: silk.flag "0.2" sets the reserve to that fraction; grand.flag sets it on a big project
                 string sf = Path.Combine(Plat.DataDir, "silk.flag"), gf = Path.Combine(Plat.DataDir, "grand.flag");
                 if (File.Exists(sf)) { float v; if (float.TryParse(File.ReadAllText(sf).Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v)) Silk = SilkCap * v; try { File.Delete(sf); } catch { } M.Log("debug: silk set to " + (int)Silk); }
-                if (File.Exists(gf)) { grandUntil = Time + 1800; try { File.Delete(gf); } catch { } M.Log("debug: grand ambition"); }
+                if (File.Exists(gf)) { grandUntil = Time + 3600 * 3; grandMul = M.R(4, 8); try { File.Delete(gf); } catch { } M.Log("debug: grand ambition"); }
                 // tear.flag: something tears through the web being built (a third of its laid lines) and startles the spider
                 string tf = Path.Combine(Plat.DataDir, "tear.flag");
                 if (File.Exists(tf) && Br.BuildingWeb != null)
@@ -203,9 +203,13 @@ namespace DeskSpider
 
         class Cand { public V2[] Poly; public IntPtr[] Vh, Eh; public int[] Vs, Es; public bool[] Surf; public V2 Hub; public string Kind; public float Size, Score; public string Why; }
 
+        // the size of web it's set on for this project (chosen once, when it starts looking; lowered if nothing fits)
+        public float ProjectTarget = -1, LastFit = 1;
+        public float Project { get { if (ProjectTarget < 0) { ProjectTarget = TargetSpan(); M.Log("PROJECT: wants a web of about " + (int)ProjectTarget + "px"); } return ProjectTarget; } }
+
         public Web FindSite(Spider sp, bool anywhere = false, bool omniscient = false)
         {
-            float target = TargetSpan();
+            float target = Project;
             var segs = new List<Seg>();
             foreach (var s in World.Segs) { var k = omniscient ? s : KnownPart(s); if (k != null) segs.Add(k); }
             var cands = new List<Cand>();
@@ -294,7 +298,7 @@ namespace DeskSpider
                 float fit = (float)Math.Exp(-Math.Abs(Math.Log(c.Size / target)) * 1.1f);
                 float stab = 1; foreach (var h in c.Vh) stab = Math.Min(stab, Stability(h));
                 float d = V2.Dist(sp.Pos, c.Hub);
-                c.Score *= (0.3f + fit) * (0.15f + stab) * SiteFactor(c.Hub);
+                c.Score *= (0.08f + fit * fit) * (0.15f + stab) * SiteFactor(c.Hub);   // it wants what it set out to build
                 if (IsHouse) c.Score *= DarkSpot(c.Hub);
                 if (!anywhere) c.Score /= 1 + d / 900;
                 c.Why = c.Kind + ", " + (int)c.Size + "px (wanted " + (int)target + ")" + (stab < 0.5f ? ", shaky anchors" : stab > 0.9f ? ", solid anchors" : "")
@@ -323,7 +327,7 @@ namespace DeskSpider
                 pick -= kv.Key.Score;
                 if (pick <= 0)
                 {
-                    SiteWhy = kv.Key.Why;
+                    SiteWhy = kv.Key.Why; LastFit = (float)Math.Exp(-Math.Abs(Math.Log(kv.Key.Size / target)) * 1.1f);
                     foreach (var n in SiteNotes) if (n.Poly == kv.Key.Poly) n.Chosen = true;
                     M.Log("SITE chosen: " + SiteWhy + " at " + (int)kv.Key.Hub.X + "," + (int)kv.Key.Hub.Y);
                     return kv.Value;
@@ -461,6 +465,26 @@ namespace DeskSpider
 
     partial class Brain
     {
+        // Weighing up options it has actually found: it stops, strokes its chin with a foreleg, palps working, and
+        // turns its body from one candidate to the next (the best ones get the longest looks). Only when it really is
+        // choosing: from the site search and from expansion planning, never at random.
+        IEnumerator Ponder(List<V2> options, float secs)
+        {
+            if (options == null || options.Count == 0 || sp.Mode != SMode.Walk) yield break;
+            string was = State; State = "ponder";
+            Halt(); sp.Pondering = true;
+            if (M.Chance(0.5f)) g.Think(M.Chance(0.5f) ? "hmm..." : options.Count > 2 ? "so many choices" : "now, where...", 2.2f);
+            float t = 0, next = 0; int k = 0;
+            while (t < secs)
+            {
+                if (sp.Interrupted) break;
+                if (t >= next) { sp.HasLook = true; sp.Look = options[k % options.Count]; next = t + M.R(0.7f, 1.6f) / (1 + 0.3f * (k % options.Count == 0 ? 1 : 0)); k++; }
+                t += g.Dt; yield return null;
+            }
+            sp.Pondering = false; sp.HasLook = false;
+            State = was;
+        }
+
         // out of silk mid-build: stop, rest and let the glands refill, then carry on where it left off
         IEnumerator SilkPause()
         {

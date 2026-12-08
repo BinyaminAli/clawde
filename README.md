@@ -31,7 +31,7 @@ To also start it whenever you sign in:
 
 Clawde updates itself. Each time it starts, the splash screen checks GitHub for a newer release. If there is one, it downloads and installs it into the install folder (so the update sticks), then restarts. No console window appears, and if you're offline it just starts as it is. You can still right-click → **Check for updates**, or run `%LOCALAPPDATA%\Clawde\update.ps1`. Updating keeps the spider's memory.
 
-**Saves:** the spider's life (growth, trust, eggs, children, journal, rival memories) is saved beside the app and carries on between runs and updates. To begin again from a tiny spiderling, right-click it and choose **Start over as** and pick a species. This can't be undone.
+**Saves:** a house spider's grown sheet is saved and restored when it restarts. The spider's life (growth, trust, eggs, children, journal, rival memories) is saved beside the app and carries on between runs and updates. To begin again from a tiny spiderling, right-click it and choose **Start over as** and pick a species. This can't be undone.
 
 ## Using it
 
@@ -52,7 +52,7 @@ Clawde updates itself. Each time it starts, the splash screen checks GitHub for 
   - tray menu → **Show what it knows** draws the edges it remembers, the candidate sites (brighter = better), each window's learned stability, and why it picked its site.
 
 - **Webs:**
-  - **Advanced** (default): a realistic orb with the hub set high, a dense hub mesh, a temporary scaffold spiral it eats as it lays the sticky one, and capture rows fitted to the gap. **Legacy** keeps the original design (right-click → Web style);
+  - **Advanced** (default): a realistic orb with the hub set high, a dense hub mesh, a temporary scaffold spiral it eats as it lays the sticky one, and a sticky spiral placed by local rules taken from web-building research. Each attachment is a step in from the last turn, sized by the scaffold spiral where the spider stands, and it turns back short of the hub. An orb that's been catching well is taken down and respun bigger. **Legacy** keeps the original design (right-click → Web style);
   - Verlet-physics silk that sags in rain and beads with dew;
   - broken strands are re-laid in order: frame, then spokes, then spiral, and then it hauls in the slack until the web is taut again;
   - silk ages: the glue dries and gathers dust, so an old web catches less and looks greyer. It eats and rebuilds tired webs at dusk.

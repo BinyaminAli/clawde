@@ -83,25 +83,106 @@ which slackened the tube, and the sheet hung off a few taut lines. Nothing ever 
 If a window now covers part of a planned web it hasn't laid yet, it drops that plan and picks a site
 straight away, with the same ambition. The thinking overlay refreshes at the same moment.
 
-### Phase 3: continuous development
-A finished web keeps changing. It extends toward regions where prey keeps passing uncaught, adds
-support lines to new or moved windows, reinforces strands that keep breaking, removes strands that
-never catch anything, and adds second retreats. Each change says why on the diagnostics overlay.
+### Phase 3: continuous development (shipped in v1.46)
+Done: silk ages (fresh threads draw brighter; rest lengths creep about 2% an hour, so old webs slacken)
+and the spider re-tightens a web once a fifth of it has gone slack. Grown sheets keep extending in
+phased sessions. Orb weavers do what real ones do instead of bolting rings onto a finished orb: a web
+that has paid its way (2+ catches, more than 1 an hour) is taken down and respun bigger, usually in the
+same place (success raises the spider's aspiration; the site memory remembers the good hunting).
+Not done yet: extending toward where prey passes uncaught, pruning strands that never catch, second
+retreats.
 
-### Phase 4: territory and migration
-A home range around the web. It explores beyond it and relocates on poor hunting, competition,
-repeated disturbance or a better discovered site, not only when the web is destroyed. Abandoned webs
-stay, weather and decay. Others investigate, recycle or incorporate them.
+### Phase 4: territory and migration (shipped in v1.46)
+Done: relocation on poor hunting or restlessness (existing), scouting of unexplored surface, and
+recycling: a scouting spider that finds an abandoned web eats its silk back. Not done: a defined home
+range, or incorporating another spider's web into its own.
 
-### Phase 5: learning and interaction
-Per-spider learned weights (utility AI with experience-adjusted weights, not random noise): site
-features → outcomes (catch, damage, abandonment). Plucking strands and vibration patterns, with
-associations learned between your pattern and food. Harmless repeated interactions lower fear;
-disturbed spots are remembered.
+### Phase 5: learning and interaction (shipped in v1.46)
+Done: catches per site kind (corner, gap, framework, span) are learned and bias future site choice
+(saved with the spider). Plucks already habituate (false alarms lower the response). Not done: learning
+the user's pluck patterns as a food signal.
 
-### Phase 6: performance
-Webs at rest sleep: no physics until something touches them. Abandoned webs drop to a coarse
-simulation. Spatial grid for strand queries. Budgeted so it can run all day.
+### Phase 6: performance (shipped in v1.46)
+Done: webs at rest sleep (no physics) until a strand is laid, broken, plucked, flexed, hit by prey,
+rain or wind, the spider comes near, or an anchor's window moves. Grown sheets are saved and restored.
+Not done: a spatial grid for strand queries; coarse simulation of abandoned webs.
+
+## Research basis: what is documented and what is ours
+
+Sources read (abstracts or full text): Krink & Vollrath 1998 (Proc R Soc B 265:2051, virtual web
+building); Krink & Vollrath 2000 (Naturwissenschaften 87:90, webs in narrowed frames); Vollrath & Krink
+2020 (J R Soc Interface, "Spider webs inspiring soft robotics", full text, which summarises their
+model); Su et al. 2021 (PNAS, PMC8379916, 3D scans of a cobweb spider's web growing over days); Corver,
+Wilkerson, Miller & Gordus 2021 (abstract only: stereotyped stages, leg-movement states). Not
+accessible from here: the full PDFs of the two Krink & Vollrath papers, the Gordus preprint and the
+Melpomene (Agelenidae) sheet-web paper.
+
+**Documented (orb weavers):**
+- The web is built from local information only: touch and vibration through the legs, plus
+  proprioception and path integration back to the hub. There is no global plan.
+- Construction alternates between walking along existing threads and attaching or cutting one; each
+  new junction is placed relative to the one before it.
+- Sequence: frame and anchors; radials; an auxiliary spiral laid inside out; a capture spiral laid
+  outside in, which cuts out the auxiliary spiral as it passes.
+- Capture-spiral placement uses local cues (the previous sticky turn, the auxiliary spiral, the
+  radials) and one global cue (gravity). The front legs measure the spacing.
+- The up-down asymmetry of real orbs comes from gravity and prey arriving more often below the hub.
+- In narrowed frames spiders keep the shape and shrink the capture area. The auxiliary spiral is
+  adjusted to the frame, which suggests the frame is surveyed first.
+
+**Documented (cobweb and sheet spiders, Su et al. and the work they cite):**
+- Exploration, then anchoring the retreat, then scaffolding, then the sheet or tangle.
+- The foundation goes in early (within about two days). Later nights add short reinforcing fibres.
+- Most junctions join three threads.
+
+**What Clawde now does with it:**
+- Orb capture spiral (WebDesign.cs). Each attachment is placed one step in from the previous turn on
+  that radial. The step is set by the auxiliary-spiral mesh where the spider stands, so it gets
+  shorter where the aux turns close up near the hub. A radial is finished when the next step would
+  enter the hub's free zone, and the spiral turns back there, so turn-backs and lopsidedness emerge
+  from an off-centre hub instead of being drawn.
+- Orb auxiliary spiral: geometric, laid inside out, with the same number of turns fitted along every
+  radial, so it squeezes in narrow frames (the 2000 result).
+- House spider: retreat first, then a structural scaffold of tensioned bridges and supports, then
+  sheet filling, ring by ring outwards over many sessions (Phase 2). This matches the documented
+  order; the house spider's ring cycle itself is our design.
+
+**Our approximations, not documented:**
+- The exact spacing function: 0.75 to 1.25 times a leg-length step, depending on the aux mesh.
+- The egg-shaped outline the first capture turn follows.
+- The number of aux turns.
+- Gravity acts only through the raised hub, not through spacing.
+- Rebuild thresholds (catch rate, age, silk).
+- The house spider's ring radius and phase quotas.
+- Physics: strands are position-based springs with pretension, not measured silk mechanics.
+
+Still possible with the full papers: Krink & Vollrath's exact condition-action rules (their "Theseus"
+interpreter), and the leg-movement statistics from Gordus's lab.
+
+## Audit and review (v1.46)
+
+**Works well:**
+- Sheets: tensioned, foundation-first, phased, saved across restarts.
+- Replanning when a window lands on the planned site (1 to 2 s).
+- Scouting toward unexplored surface.
+- Ants stick in webs.
+- The orb spiral fills its frame.
+- The status card fades when not in use.
+
+**Bugs found and fixed in this pass:**
+- The "is a window over this spot" check ignored z-order, so anchors on an edge in front of a larger
+  window counted as hidden. Grown sheets silently stopped growing.
+- Routing to a fresh, untied anchor failed.
+- A run of failed growth sessions ratcheted the growth radius outwards.
+
+**Weak spots:**
+- No profiling under many webs.
+- Physics is per-web with no spatial grid.
+- Orb rebuild-bigger depends on catches, so in a quiet setup an orb can sit at one size for a long
+  time. That matches biology (sated spiders build small), but it can look static.
+- The capture rule is local in its spacing but still computed at design time. The spider then walks
+  it in order; it does not re-measure strand by strand if the web is disturbed mid-spiral.
+- Not yet tested over long runs: aging visuals, recycling, kind learning.
 
 ## Test environments (each phase)
 Single empty monitor; two adjacent monitors; narrow vertical gap; long horizontal gap; scattered

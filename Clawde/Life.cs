@@ -543,6 +543,18 @@ namespace DeskSpider
                 return null;
             }
             if (Displaced(w) > 0.25f) return "web is wrecked, taking it down to rebuild";
+            // Orb weavers don't bolt new rings onto a finished orb: they eat it and spin a new one, and a spider that's
+            // been catching well spins the next one bigger. So a web that's paying its way, once it's stood a while and
+            // there's silk and appetite for it, is outgrown: taken down (its success raises the spider's aspiration)
+            // and respun larger - usually right here, where the hunting was good.
+            float hrs = Math.Max(0.05f, w.Age / 3600f), rate = w.Catches / hrs;
+            float want = 200 * g.Ambition() * (rate > 3 ? 1.25f : 1.08f);
+            if (w.Age > 240 * (1.6f - g.Restless) && want > 1.6f * w.Extent() && g.Silk > g.SilkCap * 0.45f && g.Energy > 15)
+            {
+                if (w.Catches >= 2 && rate > 1) return "this web has done well (" + w.Catches + " caught); taking it down to spin a bigger one";
+                // hungry orb weavers invest in a bigger capture area (well documented); a small web and an empty belly say respin it
+                if (g.Hunger > 0.5f && w.Age > 480 * (1.6f - g.Restless)) return "hungry, and this web is small; respinning it bigger";
+            }
             if (w.Age > w.Tenure * (1.5f - g.Restless) && g.Energy > 35)
             {
                 g.AvoidSite(w.Hub.P, 5400); g.Explore(600);

@@ -189,6 +189,7 @@ namespace DeskSpider
                 return 1f / (float)Math.Sqrt(d.X * d.X / (rx * rx) + d.Y * d.Y / (ry * ry));
             };
             float[] hubR = { 5, 8.5f, 12 };
+            int auxTurns = (int)M.Clamp((capR - stickyMin) / auxSpc + 1, 2, 9);
             var hubNode = new Dictionary<long, Node>(); var auxNode = new Dictionary<long, Node>(); var stickNode = new Dictionary<long, Node>();
             var radIdx = new List<int>();
             for (int k = 0; k < N; k++)
@@ -199,17 +200,39 @@ namespace DeskSpider
                 outline = Math.Min(outline, CaptureR * M.R(0.92f, 1.05f));
                 var marks = new List<KeyValuePair<float, long>>();     // radius -> tag (kind*1e6 + index)
                 for (int h = 0; h < hubR.Length; h++) if (hubR[h] < Lk * 0.5f) marks.Add(new KeyValuePair<float, long>(hubR[h], 0 * 1000000L + h));
-                for (int i = 0; ; i++)
-                {
-                    float r = outline - spc * (i + (float)k / N);      // rows evenly spaced along every radial
-                    if (r < stickyMin) break;
-                    marks.Add(new KeyValuePair<float, long>(r, 2 * 1000000L + i));
-                }
+                // Auxiliary spiral, laid first and inside out. Each turn sits a fixed proportion further out than the
+                // last along this radial (a geometric spiral, as in real Araneus webs), and the same number of turns
+                // fits every radial - so in a narrow or lopsided frame the aux spiral squeezes or stretches to the
+                // frame, the adjustment Krink & Vollrath (2000) saw spiders make in narrowed frames.
+                var auxR = new List<float>();
+                float a0 = stickyMin - 2, aEnd = Math.Max(a0 + 6, outline - 4);
+                float qk = (float)Math.Pow(aEnd / a0, 1.0 / auxTurns);
                 for (int j = 0; ; j++)
                 {
-                    float r = stickyMin - 2 + auxSpc * (j + (float)k / N);
-                    if (r > outline - 4) break;
-                    marks.Add(new KeyValuePair<float, long>(r, 1 * 1000000L + j));
+                    float r = a0 * (float)Math.Pow(qk, j + (float)k / N);
+                    if (r > aEnd) break;
+                    auxR.Add(r); marks.Add(new KeyValuePair<float, long>(r, 1 * 1000000L + j));
+                }
+                // Capture spiral, outside in, one attachment at a time. Nothing here is a pre-drawn ring: each
+                // attachment is placed by what the spider can feel at that moment - the previous turn on this radial
+                // (the outer cue, its outer leg on the last sticky turn) and the aux spiral just inside (the inner cue).
+                // Where the aux turns are far apart it steps further; where they close up toward the hub it steps less.
+                // When the next step would run into the free zone round the hub, that radial is finished, and the
+                // spiral turns back short of it - so where the hub sits off-centre the turn-backs and the up-down
+                // asymmetry emerge rather than being drawn. (Cues as documented by Vollrath & Krink 2020; the exact
+                // spacing function is our approximation.)
+                float rc = outline - spc * (float)k / N;
+                for (int i = 0; ; i++)
+                {
+                    if (i > 0)
+                    {
+                        float inner = 0, outer = rc;
+                        foreach (float ar in auxR) { if (ar < rc) inner = ar; else { outer = ar; break; } }
+                        float gapA = outer > rc ? outer - inner : rc * (qk - 1);     // the aux mesh where it stands
+                        rc -= spc * (0.75f + 0.25f * M.Clamp(gapA / auxSpc, 0, 2));
+                    }
+                    if (rc < stickyMin) break;
+                    marks.Add(new KeyValuePair<float, long>(rc, 2 * 1000000L + i));
                 }
                 marks.Sort(delegate (KeyValuePair<float, long> a, KeyValuePair<float, long> b) { return a.Key.CompareTo(b.Key); });
                 var chainN = new List<Node>(); var rad = new List<float>();

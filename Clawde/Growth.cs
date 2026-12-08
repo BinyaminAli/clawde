@@ -130,7 +130,7 @@ namespace DeskSpider
                 Growth = (float)J.D(d, "growth", 0);
                 Trust = (float)J.D(d, "trust", 0.15);
                 LegacyWebs = J.B(d, "legacy_webs");
-                BroodLoad(d); PlacesLoad(d); HillLoad(d); FamilyLoad(d); SkinsLoad(d); TraitsLoad(d); SpeciesLoad(d);
+                BroodLoad(d); PlacesLoad(d); HillLoad(d); FamilyLoad(d); SkinsLoad(d); TraitsLoad(d); SpeciesLoad(d); SurveyLoad(d);
                 var rc = J.A(J.Get(d, "rgb")); if (rc != null && rc.Length == 3 && !ArgColor) { Rgb = new int[] { (int)J.Num(rc[0], 0), (int)J.Num(rc[1], 0), (int)J.Num(rc[2], 0) }; savedRgb = true; ApplyColor(); }
                 if (J.Get(d, "traits") == null) SaveSelf();
             }
@@ -142,7 +142,7 @@ namespace DeskSpider
             try
             {
                 var d = new Dictionary<string, object> { { "stage", Stage }, { "growth", Math.Round(Growth, 3) }, { "trust", Math.Round(Trust, 3) }, { "legacy_webs", LegacyWebs } };
-                BroodSave(d); PlacesSave(d); HillSave(d); FamilySave(d); SkinsSave(d); if (traitsSet) TraitsSave(d); SpeciesSave(d);
+                BroodSave(d); PlacesSave(d); HillSave(d); FamilySave(d); SkinsSave(d); if (traitsSet) TraitsSave(d); SpeciesSave(d); SurveySave(d);
                 if (savedRgb) d["rgb"] = Rgb;
                 File.WriteAllText(SelfPath, J.Str(d));
             }

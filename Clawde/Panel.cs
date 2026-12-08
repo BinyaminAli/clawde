@@ -66,6 +66,8 @@ namespace DeskSpider
             rows.Add(new Row { Text = "HEALTH", Bar = Health / 100f, Col = Health < 35 ? cBarLow : cBarHp });
             rows.Add(new Row { Text = "STAMINA", Bar = Stamina / 100f, Col = cBarSt });
             rows.Add(new Row { Text = "FOOD", Bar = Energy / 100f, Col = Energy < 30 ? cBarLow : cBarFood });
+            if (Silk >= 0) rows.Add(new Row { Text = "SILK", Bar = Silk / SilkCap, Col = Silk < SilkCap * 0.15f ? cBarLow : cBarWeb });
+            if (ShowKnow && SiteWhy.Length > 0) rows.Add(new Row { Text = SiteWhy.ToUpperInvariant(), Bar = -1 });
             if (Stage < AdultStage) rows.Add(new Row { Text = "GROW " + Stage + "/5", Bar = Math.Min(1, Growth), Col = cBarGrow });
             if (SacsLeft > 0) rows.Add(new Row { Text = "EGGS", Bar = Math.Min(1, Gravid), Col = cBarEggs });
             if (Br != null && Br.MyWeb != null && Br.MyWeb.Complete) rows.Add(new Row { Text = "WEB", Bar = 1 - Br.MyWeb.Wear, Col = Br.MyWeb.Wear > 0.6f ? cBarLow : cBarWeb });

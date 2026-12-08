@@ -43,6 +43,13 @@ Clawde updates itself. Each time it starts, the splash screen checks GitHub for 
 
 ## What it does
 
+- **Choosing where to build** (see `Clawde/ADAPTIVE-WEBS.md` for the plan this is part of):
+  - it only knows the window and screen edges it has actually been near, and explores before it builds. A cautious or hungry spider settles quickly; a bold, restless one looks around longer and so finds more;
+  - sites are corners, gaps between facing surfaces of any two windows (or a window and the screen edge), and spans between surfaces that don't meet. They're sized by its **ambition** (personality, silk, energy, age, competition), not a fixed template. Now and then a bold spider sets out to build something big;
+  - it learns which kinds of window move or close a lot and avoids anchoring to them; this is remembered between runs;
+  - **silk** is limited: strands cost silk by length (sticky spiral more), eating old silk gives most of it back, and meals and rest refill it. If it runs out mid-build it rests and then carries on;
+  - tray menu → **Show what it knows** draws the edges it remembers, the candidate sites (brighter = better), each window's learned stability, and why it picked its site.
+
 - **Webs:**
   - **Advanced** (default): a realistic orb with the hub set high, a dense hub mesh, a temporary scaffold spiral it eats as it lays the sticky one, and capture rows fitted to the gap. **Legacy** keeps the original design (right-click → Web style);
   - Verlet-physics silk that sags in rain and beads with dew;

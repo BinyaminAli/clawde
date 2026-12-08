@@ -324,6 +324,7 @@ namespace DeskSpider
 
     partial class Web
     {
+        public Action<Spring> OnLay;
         public List<Node> Nodes = new List<Node>();
         public List<Spring> Springs = new List<Spring>();
         public Node Hub; public bool Complete, Damaged, Building, Dragline; public float Age, Life = -1;
@@ -342,6 +343,7 @@ namespace DeskSpider
         public void Activate(Spring s, float tension)
         {
             if (s.Active || s.Broken) return;
+            if (OnLay != null) OnLay(s);                     // the silk it costs
             s.Active = true; s.Rest = Math.Max(0.5f, V2.Dist(s.A.P, s.B.P) * tension);
             if (!s.A.Active) { s.A.Active = true; s.A.PP = s.A.P; }
             if (!s.B.Active) { s.B.Active = true; s.B.PP = s.B.P; }
@@ -1346,7 +1348,7 @@ namespace DeskSpider
                     askedBuild = true;
                     for (int k = 0; k < 3; k++)
                     {
-                        var fw = g.FindSite(sp) ?? g.FindSite(sp, true);
+                        var fw = g.FindSite(sp) ?? g.FindSite(sp, true) ?? g.FindSite(sp, true, true);
                         if (fw == null) { M.Log("no place to anchor a web anywhere"); break; }
                         var old = MyWeb;
                         yield return Build(fw);
@@ -1407,11 +1409,16 @@ namespace DeskSpider
                 }
                 weatherWaits = 0;
                 if (g.Fatigue > 0.7f && g.Hunger < 0.7f && M.Chance(0.6f)) { yield return Rest(); continue; }
-                if (wanders >= 1 || M.Chance((g.Light > 0.7f ? 0.35f : 0.85f) * (1.2f - 0.6f * g.Curiosity)))
+                // it looks around before committing: a cautious or hungry spider settles for the first decent spot,
+                // a bold, restless, well-fed one explores a good while and so knows of more (and bigger) places
+                int patience = (int)Math.Round(1 + 5 * g.Restless * (0.4f + g.Bold) * (1 - g.Hunger));
+                if (wanders >= patience || (wanders >= 1 && M.Chance((g.Light > 0.7f ? 0.12f : 0.3f) * (1.2f - 0.6f * g.Curiosity))))
                 {
-                    var w = g.FindSite(sp, wanders >= 3);
+                    var w = g.FindSite(sp, wanders >= patience + 3);
                     if (w != null) { wanders = 0; yield return Build(w); continue; }
+                    if (wanders >= patience + 3) g.Explore(90);             // nothing it knows of will do: range further
                 }
+                if (wanders == 0) M.Log("SURVEY: looking around before building (patience " + patience + ", knows " + (int)g.KnownLength + "px of edges)");
                 wanders++;
                 yield return Wander();
             }
@@ -1442,6 +1449,7 @@ namespace DeskSpider
                 {
                     V2 mid = cand[k].At((cand[k].A + cand[k].B) / 2f); float fam = g.Familiar(mid);
                     ws[k] = (float)Math.Sqrt((0.6f + (g.Curiosity > 0.5f ? (1 - fam) * 2 * g.Curiosity : fam * 1.5f * (1 - g.Curiosity))) * g.PlaceScore(mid));
+                    if (MyWeb == null) ws[k] *= 1 + 2.5f * (1 - g.KnownFrac(cand[k]));        // without a web: surfaces it hasn't looked at yet pull
                 }
                 int pk = Pick(ws);
                 var s = cand[pk < 0 ? M.Rng.Next(cand.Count) : pk];
@@ -1483,7 +1491,7 @@ namespace DeskSpider
         {
             State = "build-goto";
             g.AddWeb(w);
-            BuildingWeb = w; w.Building = true;
+            BuildingWeb = w; w.Building = true; w.OnLay = g.ChargeSilk;
             if (g.Debug)
             {
                 var sb = new StringBuilder("BUILD verts:");
@@ -1598,6 +1606,7 @@ namespace DeskSpider
                 if (laid[k]) continue;
                 if (TornApart(w)) { yield return RestartBuild(w); yield break; }
                 if (w.Damaged) { yield return MendBuild(w); if (sp.Interrupted) yield break; }
+                if (g.SilkLow) { yield return SilkPause(); if (sp.Interrupted) yield break; }
                 Node rk = w.RadEnd[k];
                 if (!rk.Active && !rk.Pinned) continue;
                 yield return GoNode(rk, 85);
@@ -1618,6 +1627,7 @@ namespace DeskSpider
             {
                 if (TornApart(w)) { yield return RestartBuild(w); yield break; }
                 if (w.Damaged) { yield return MendBuild(w); if (sp.Interrupted) yield break; cur = null; State = "build-spiral"; }
+                if (g.SilkLow) { yield return SilkPause(); if (sp.Interrupted) yield break; }
                 if (!s.A.Active || !s.B.Active || s.Broken) continue;
                 if (cur != s.A)
                 {
@@ -2088,7 +2098,7 @@ namespace DeskSpider
                 Sp = new Spider(this, Scale, ArgAt); Sp.Mode = SMode.Fall; Sp.Rope = false;
             }
             Br = new Brain(this, Sp);
-            if (Debug) { Br.ForceBuild = true; SimSpeed = 3; }
+            if (Debug) { Br.ForceBuild = !File.Exists(Path.Combine(Plat.DataDir, "survey.flag")); SimSpeed = 3; }   // survey.flag: let it explore and choose by itself
 #if MAC
             NetStart();
 #else
@@ -2184,6 +2194,9 @@ namespace DeskSpider
             var panelItem = new ToolStripMenuItem("Status panel (top right)") { Checked = ShowPanel, CheckOnClick = true };
             panelItem.CheckedChanged += delegate { SetStatusPanel(panelItem.Checked); };
             menu.Items.Add(panelItem);
+            var knowItem = new ToolStripMenuItem("Show what it knows") { Checked = ShowKnow, CheckOnClick = true };
+            knowItem.CheckedChanged += delegate { ShowKnow = knowItem.Checked; };
+            menu.Items.Add(knowItem);
             menu.Items.Add("Fly window...", null, delegate { if (flyPanel == null || flyPanel.IsDisposed) flyPanel = new FlyPanel(this); flyPanel.Show(); flyPanel.Activate(); });
             menu.Items.Add("Build a web now", null, delegate { if (Br.BuildingWeb != null) M.Log("menu: already building"); else { Br.ForceBuild = true; Br.Restart(); } });
             menu.Items.Add("Invite a mate", null, delegate { InviteMate(); });
@@ -2346,7 +2359,7 @@ namespace DeskSpider
             UpdateFlies(dt);
             Sp.Update(dt);
             if (FlyStream > 0) { flyStreamAcc += dt * FlyStream / 60f; if (flyStreamAcc >= 1) { int n = (int)flyStreamAcc; flyStreamAcc -= n; ReleaseFlies(n); } }
-            Sp.UpdateShed(dt); UpdateHusks(dt); UpdateGrowth(dt); UpdateBrood(dt); UpdateMale(dt); UpdateWeatherMood(dt); UpdateDrips(dt); UpdateDrives(dt); UpdatePlaces(dt); UpdateReactions(dt); UpdateAnts(dt); UpdateGlance(dt);
+            Sp.UpdateShed(dt); UpdateHusks(dt); UpdateGrowth(dt); UpdateBrood(dt); UpdateMale(dt); UpdateWeatherMood(dt); UpdateDrips(dt); UpdateDrives(dt); UpdatePlaces(dt); UpdateReactions(dt); UpdateAnts(dt); UpdateGlance(dt); UpdateSurvey(dt); UpdateSilk(dt);
             Br.Update(dt);
             NetUpdate(dt);
 #if !MAC
@@ -2874,107 +2887,6 @@ namespace DeskSpider
             return sc;
         }
 
-        public Web FindSite(Spider sp, bool anywhere = false)
-        {
-            var segs = World.Segs;
-            var cands = new List<Web>(); var scores = new List<float>();
-            for (int i = 0; i < segs.Count; i++)
-            {
-                Seg h = segs[i]; if (!h.Hz) continue;
-                // corner webs
-                for (int j = 0; j < segs.Count; j++)
-                {
-                    Seg v = segs[j]; if (v.Hz) continue;
-                    V2 C = new V2(v.C, h.C);
-                    if (C.X < h.A - 1 || C.X > h.B + 1 || C.Y < v.A - 1 || C.Y > v.B + 1) continue;
-                    float dx = v.N.X, dy = h.N.Y;
-                    float roomH = dx > 0 ? h.B - C.X : C.X - h.A;
-                    float roomV = dy > 0 ? v.B - C.Y : C.Y - v.A;
-                    if (roomH < 90 || roomV < 90) continue;
-                    float wf = WebSizeFactor(); float a = Math.Min(roomH - 5, M.R(120, 240) * wf), b = Math.Min(roomV - 5, M.R(120, 240) * wf);
-                    // something in the way (a window's corner): a smaller web tucked further into the corner may still fit
-                    V2 A = new V2(0, 0), B = new V2(0, 0); V2[] poly = null;
-                    for (int tries = 0; tries < 4; tries++)
-                    {
-                        A = new V2(C.X + dx * a, C.Y); B = new V2(C.X, C.Y + dy * b);
-                        poly = new V2[] { C, A, B };
-                        if (RegionFree(poly)) break;
-                        poly = null; a *= 0.75f; b *= 0.75f;
-                        if (a < 85 || b < 85) break;
-                    }
-                    if (poly == null) continue;
-                    float la = V2.Dist(B, C), lb = V2.Dist(A, C), lc = V2.Dist(A, B);
-                    V2 inc = (A * la + B * lb + C * lc) / (la + lb + lc);
-                    V2 hub = V2.Lerp(inc, (A + B + C) / 3f, 0.5f);
-                    var w = Design(poly, new IntPtr[] { h.Hwnd, h.Hwnd, v.Hwnd }, new int[] { h.Side, h.Side, v.Side },
-                        new bool[] { true, false, true }, new IntPtr[] { h.Hwnd, IntPtr.Zero, v.Hwnd }, new int[] { h.Side, 0, v.Side }, hub);
-                    float sc = 4 + (h.Hwnd != IntPtr.Zero || v.Hwnd != IntPtr.Zero ? 2f : 0);
-                    cands.Add(w); scores.Add(sc / (1 + V2.Dist(sp.Pos, hub) / 900));
-                }
-                // gap webs between a ceiling and a floor
-                if (h.N.Y > 0)
-                    for (int j = 0; j < segs.Count; j++)
-                    {
-                        Seg f = segs[j]; if (!f.Hz || f.N.Y > 0) continue;
-                        float D = f.C - h.C; if (D < 70 || D > (IsCobweb ? 420 : 240)) continue;
-                        float lo = Math.Max(h.A, f.A) + 4, hi = Math.Min(h.B, f.B) - 4;
-                        if (hi - lo < 100) continue;
-                        float hw = Math.Min((hi - lo) / 2, Math.Min(D * 0.65f, IsCobweb ? 260 : 150));
-                        float cx = M.R(lo + hw, hi - hw);
-                        var poly = new V2[] { new V2(cx - hw, h.C), new V2(cx + hw, h.C), new V2(cx + hw, f.C), new V2(cx - hw, f.C) };
-                        if (!RegionFree(poly)) continue;
-                        var w = Design(poly, new IntPtr[] { h.Hwnd, h.Hwnd, f.Hwnd, f.Hwnd }, new int[] { h.Side, h.Side, f.Side, f.Side },
-                            new bool[] { true, false, true, false }, new IntPtr[] { h.Hwnd, IntPtr.Zero, f.Hwnd, IntPtr.Zero }, new int[] { h.Side, 0, f.Side, 0 },
-                            new V2(cx, h.C + D * 0.45f));
-                        float sc = (0.4f + (h.Hwnd != IntPtr.Zero && f.Hwnd != IntPtr.Zero ? 0.6f : 0)) * (IsHouse ? 0 : 1);   // a house spider wants a corner for its funnel
-                        cands.Add(w); scores.Add(sc / (1 + V2.Dist(sp.Pos, w.Hub.P) / 900));
-                    }
-            }
-            // gap webs between two facing walls
-            for (int i = 0; i < segs.Count; i++)
-            {
-                Seg l = segs[i]; if (l.Hz || l.N.X < 0) continue;
-                for (int j = 0; j < segs.Count; j++)
-                {
-                    Seg r = segs[j]; if (r.Hz || r.N.X > 0) continue;
-                    float D = r.C - l.C; if (D < 70 || D > 240) continue;
-                    float lo = Math.Max(l.A, r.A) + 4, hi = Math.Min(l.B, r.B) - 4;
-                    if (hi - lo < 100) continue;
-                    float hh = Math.Min((hi - lo) / 2, Math.Min(D * 0.65f, 150));
-                    float cy = M.R(lo + hh, hi - hh);
-                    var poly = new V2[] { new V2(l.C, cy - hh), new V2(r.C, cy - hh), new V2(r.C, cy + hh), new V2(l.C, cy + hh) };
-                    if (!RegionFree(poly)) continue;
-                    var w = Design(new V2[] { poly[3], poly[0], poly[1], poly[2] },
-                        new IntPtr[] { l.Hwnd, l.Hwnd, r.Hwnd, r.Hwnd }, new int[] { l.Side, l.Side, r.Side, r.Side },
-                        new bool[] { true, false, true, false }, new IntPtr[] { l.Hwnd, IntPtr.Zero, r.Hwnd, IntPtr.Zero }, new int[] { l.Side, 0, r.Side, 0 },
-                        new V2((l.C + r.C) / 2f, cy));
-                    float sc = (0.4f + (l.Hwnd != IntPtr.Zero && r.Hwnd != IntPtr.Zero ? 0.6f : 0)) * (IsHouse ? 0 : 1);
-                    cands.Add(w); scores.Add(sc / (1 + V2.Dist(sp.Pos, w.Hub.P) / 900));
-                }
-            }
-            if (cands.Count == 0) return null;
-            for (int i = 0; i < cands.Count; i++)
-            {
-                scores[i] *= SiteFactor(cands[i].Hub.P);
-                if (IsHouse) scores[i] *= DarkSpot(cands[i].Hub.P);
-                // it only knows what is around it: far sites are out of reach unless it is roaming
-                // (a house spider will walk the whole screen to find somewhere low and dark)
-                if (!anywhere && Time >= exploreUntil && V2.Dist(sp.Pos, cands[i].Hub.P) > (IsHouse ? 2200 : 550)) scores[i] = 0;
-            }
-            if (IsHouse && Debug)
-            {
-                int low = 0; string best = ""; float bs = 0;
-                for (int i = 0; i < cands.Count; i++) { float d = DarkSpot(cands[i].Hub.P); if (d > 0.5f) low++; if (scores[i] > bs) { bs = scores[i]; best = (int)cands[i].Hub.P.X + "," + (int)cands[i].Hub.P.Y; } }
-                M.Log("SITE: " + cands.Count + " candidates, " + low + " low and dark; best " + best);
-            }
-            float any = 0; foreach (var x in scores) any += x;
-            if (any <= 0) return null;
-            float total = 0; foreach (var s in scores) total += s;
-            float pick = M.R(0, total);
-            for (int i = 0; i < cands.Count; i++) { pick -= scores[i]; if (pick <= 0) return cands[i]; }
-            return cands[cands.Count - 1];
-        }
-
         Web MakeWeb(V2[] V, IntPtr[] vh, int[] vs, bool[] surf, IntPtr[] eh, int[] es, V2 hub)
         {
             var w = new Web(); int m = V.Length;
@@ -3171,6 +3083,7 @@ namespace DeskSpider
                 DrawScene();
             }
             Cv.Halo = false;
+            DrawKnow();
             DrawThought();
             if (hoverSpider || hoverSpring != null || dragSpider || dragNode != null || hoverSkin != null || dragSkin != null) Cv.HitDisc(cursor, 12);
             Cv.Present(Form.Handle);

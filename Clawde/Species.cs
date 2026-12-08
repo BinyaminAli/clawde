@@ -774,7 +774,7 @@ namespace DeskSpider
             {
                 var n = w.SheetPath[i];
                 if (sp.Interrupted) yield break;
-                if (TornApart(w)) { LetGoAll(); yield return RestartBuild(w); yield break; }
+                if (TornApart(w)) { LetGoAll(); yield return RestartBuild(w); yield break; } if (g.SilkLow) { yield return SilkPause(); if (sp.Interrupted) yield break; }
                 yield return LayTo(w, prev, n, 60);
                 if (sp.Interrupted) yield break;
                 Arrive(n); prev = n;
@@ -800,7 +800,7 @@ namespace DeskSpider
             foreach (int i in order)
             {
                 if (sp.Interrupted) yield break;
-                if (TornApart(w)) { LetGoAll(); yield return RestartBuild(w); yield break; }
+                if (TornApart(w)) { LetGoAll(); yield return RestartBuild(w); yield break; } if (g.SilkLow) { yield return SilkPause(); if (sp.Interrupted) yield break; }
                 var end = w.SheetEnds[i];
                 if (!mo.Active || (!end.Pinned && !end.Active)) continue;
                 yield return GoNode(mo, 90);

@@ -163,6 +163,7 @@ namespace DeskSpider
         public void EatSilk(Spring s)
         {
             if (!s.Active) return;
+            RefundSilk(s);                                   // most of the protein goes back into the glands
             eatingSilk = true; Break(s); eatingSilk = false;
             if (Online && s.W.NetId != null)
                 Send(new Dictionary<string, object> { { "type", "silk_eaten" }, { "web", s.W.NetId }, { "springs", new int[] { s.Id } } });

@@ -113,7 +113,7 @@ namespace DeskSpider
                 total += L[i]; maxR = Math.Max(maxR, L[i]);
             }
             float rim = total * 6.2832f / S;
-            int N = (int)M.Clamp(rim / 30f * radMul, 12, 34);
+            int N = (int)M.Clamp(rim / 30f * radMul, 12, 34 + (int)(CaptureR / 40));
             var ang = new List<float>();
             float step = total / N, acc = M.R(0, step), run = 0;
             for (int i = 0; i < S && ang.Count < N; i++)
@@ -165,7 +165,9 @@ namespace DeskSpider
             }
 
             // where each kind of thread crosses each radial
-            float spc = M.Clamp(maxR / 17f, 6.5f, 10f) * spcMul, stickyMin = 24, auxSpc = spc * 3.3f;
+            // the capture area is sized to the spider and its ambition; a big frame just means long support lines around it
+            float capR = Math.Min(maxR, CaptureR);
+            float spc = M.Clamp(capR / 17f, 6.5f, 12f) * spcMul, stickyMin = 24, auxSpc = spc * 3.3f;
             if (Stage <= 2) spc *= 0.8f;                                   // youngsters spin small, fine-meshed webs
             // the open sector faces the nearest upper corner, where a spider of this habit would keep its retreat
             float secAng = 0, secHalf = 0.42f;
@@ -192,6 +194,7 @@ namespace DeskSpider
                 if (!ok[k] || radEnd[k] == null) continue;
                 float Lk = len[k], margin = M.Clamp(Lk * 0.06f, 6, 14), outline = Math.Min(Lk, egg(dirs[k]) * 1.04f) - margin;
                 if (Stage <= 2) outline = Math.Min(outline, 50 + 30 * Stage);
+                outline = Math.Min(outline, CaptureR * M.R(0.92f, 1.05f));
                 var marks = new List<KeyValuePair<float, long>>();     // radius -> tag (kind*1e6 + index)
                 for (int h = 0; h < hubR.Length; h++) if (hubR[h] < Lk * 0.5f) marks.Add(new KeyValuePair<float, long>(hubR[h], 0 * 1000000L + h));
                 for (int i = 0; ; i++)
@@ -474,7 +477,7 @@ namespace DeskSpider
             Abort(w); if (MyWeb == w) MyWeb = null; g.Abandon(w);
             if (++buildRestarts > 2) { M.Log("BUILD: wrecked three times, leaving it for a while"); g.AvoidSite(w.Hub.P, 900); buildRestarts = 0; yield break; }
             yield return Wait(M.R(1, 2.5f));
-            var nw = g.FindSite(sp) ?? g.FindSite(sp, true);
+            var nw = g.FindSite(sp) ?? g.FindSite(sp, true) ?? g.FindSite(sp, true, true);
             if (nw != null) yield return Build(nw);
         }
 

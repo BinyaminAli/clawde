@@ -3232,7 +3232,13 @@ namespace DeskSpider
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.ThreadException += delegate (object s, ThreadExceptionEventArgs e) { M.Log(e.Exception.ToString()); };
                 bool showSplash = Array.IndexOf(args, "--nosplash") < 0 || updated;
-                if (showSplash) { var splash = new Splash(rgb); splash.Show(); }
+                if (showSplash)
+                {
+                    string sp = Game.ArgSpecies;            // the splash shows this spider's own kind
+                    if (sp == null)
+                        try { sp = J.S(J.Parse(File.ReadAllText(Path.Combine(Game.BaseDir, "clawde_self_" + name + ".json"))), "species"); } catch { }
+                    var splash = new Splash(rgb, Game.NormSpecies(sp)); splash.Show();
+                }
                 if (updated) Splash.Status = "updated!";
                 // a release build checks for a newer one while the splash plays (never the family's children or test profiles)
                 if (!Game.ArgChild && Plat.Profile == null && !updated && Array.IndexOf(args, "--noupdate") < 0 && Updater.Run(args)) return;

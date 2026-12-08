@@ -595,8 +595,39 @@ namespace DeskSpider
             State = "out-of-silk";
             M.Log("SILK: out of silk (" + (int)g.Silk + "), resting until it has enough to carry on");
             g.Think(M.Chance(0.5f) ? "out of silk..." : "need a rest", 2);
-            g.SilkResting = true;
-            while (g.Silk < g.SilkCap * 0.3f) { if (sp.Interrupted) { g.SilkResting = false; yield break; } yield return null; }
+            // Silk is made from food. Waiting motionless for the glands to refill (slowly, and hardly at all when it's
+            // hungry) left it sitting for minutes: instead it rests where it is but goes after anything edible nearby,
+            // and eats back any old abandoned silk, while it waits.
+            g.SilkResting = true; fidgetNext = M.R(1.5f, 4); float look = M.R(1, 3);
+            while (g.Silk < g.SilkCap * 0.3f)
+            {
+                if (sp.Interrupted) { g.SilkResting = false; sp.Wiggle = false; sp.HasLook = false; sp.HasFocus = false; yield break; }
+                look -= g.Dt;
+                if (look <= 0)
+                {
+                    look = M.R(3, 6);
+                    IEnumerator go = null;
+                    var lp = LandedPrey(g.Energy < 50 ? 600 : 420); if (lp != null) go = StalkFly(lp);
+                    if (go == null) { var an = AntTarget(g.Energy < 50 ? 450 : 320); if (an != null) go = HuntAnt(an); }
+                    if (go == null)
+                    {
+                        Web old = null; float od = 450;
+                        foreach (var w0 in g.Webs) if (w0.Abandoned && w0.Hub != null && w0 != BuildingWeb && w0.ActiveCount() >= 4) { float d0 = V2.Dist(w0.Hub.P, sp.Pos); if (d0 < od) { od = d0; old = w0; } }
+                        if (old != null) go = Recycle(old);
+                    }
+                    if (go != null)
+                    {
+                        g.SilkResting = false; sp.Wiggle = false; sp.HasLook = false; sp.HasFocus = false;
+                        while (go.MoveNext()) yield return go.Current;
+                        if (sp.Interrupted) yield break;
+                        g.SilkResting = true; State = "out-of-silk";
+                        continue;
+                    }
+                }
+                Fidget();
+                yield return null;
+            }
+            sp.Wiggle = false; sp.HasLook = false; sp.HasFocus = false;
             g.SilkResting = false;
             M.Log("SILK: refilled, back to work");
             State = was;

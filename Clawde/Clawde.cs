@@ -1259,8 +1259,45 @@ namespace DeskSpider
             }
         }
 
+        // ---- the watchdog. Behaviour is only as good as its worst dead end, and dead ends only show over hours, so it
+        // keeps a status line in the log every minute, notices when the spider has sat in one state without moving
+        // for minutes on end, says what was holding it, and shakes it out of it.
+        V2 wPos; string wState; float wT, wWaitT, statusT = 30, noWebT; int wLogged; bool desperateLogged;
+        void Watch(float dt)
+        {
+            statusT -= dt;
+            if (statusT <= 0)
+            {
+                statusT = 60;
+                M.Log("STATUS " + State + (waiting ? " (waiting: " + sp.Mode + ", route " + (sp.RouteDone ? "done" : "open") + ")" : "") + ", web " + (MyWeb == null ? "none" : Usable(MyWeb) ? "ok" : "unusable")
+                    + (BuildingWeb != null ? ", building" : "") + ", silk " + (int)(100 * g.Silk / Math.Max(1, g.SilkCap)) + "%, energy " + (int)g.Energy + ", fatigue " + g.Fatigue.ToString("0.00")
+                    + ", fear " + g.Fear.ToString("0.00") + ", rain " + g.Rain.ToString("0.00") + ", prio " + Prio + " at " + (int)sp.Pos.X + "," + (int)sp.Pos.Y);
+            }
+            // the brain waits for the body to be walking with its route done: if it never is, it waits for ever
+            if (waiting) wWaitT += dt; else wWaitT = 0;
+            if (MyWeb == null && BuildingWeb == null) noWebT += dt; else { noWebT = 0; desperateLogged = false; }
+            if (waiting && sp.Mode == SMode.Fall && wWaitT > 15 && !sp.ClimbBack) { sp.ClimbBack = true; M.Log("STALL: left hanging on a line; climbing back up"); }
+            if (waiting && sp.Mode == SMode.Walk && !sp.RouteDone && wWaitT > 30) { sp.SetRoute(null, 0, false); M.Log("STALL: stuck on a route it can't finish; dropping it"); }
+            if (V2.Dist(sp.Pos, wPos) > 30 || State != wState) { wPos = sp.Pos; wState = State; wT = 0; wLogged = 0; return; }
+            wT += dt;
+            if (State != null && State.StartsWith("moult")) return;                 // moulting really does take this long
+            if (wT > 300 && wLogged == 0)
+            {
+                wLogged = 1;
+                M.Log("STALL: " + State + " for " + (int)wT + "s without moving (waiting " + waiting + ", mode " + sp.Mode + ", stack " + stack.Count + ", prio " + Prio + ", web " + (MyWeb == null ? "none" : Usable(MyWeb) ? "ok" : "unusable") + ")");
+            }
+            if (wT > 480 && wLogged == 1 && sp.Mode != SMode.Grab)
+            {
+                wLogged = 2;
+                M.Log("STALL: shaking it off - starting afresh from " + State);
+                Prio = 0; sp.Interrupted = false; sp.SetRoute(null, 0, false); if (sp.Mode == SMode.Fall) sp.ClimbBack = true;
+                Restart();
+            }
+        }
+
         public void Update(float dt)
         {
+            Watch(dt);
             if (g.Ko) { if (stack.Count > 0) { Cleanup(); stack.Clear(); } waiting = true; sp.Interrupted = false; return; }
             if (sp.Interrupted) { sp.Interrupted = false; Cleanup(); stack.Clear(); waiting = true; }
             if (!Loom(dt)) Feel(dt);
@@ -1439,9 +1476,13 @@ namespace DeskSpider
                 if (ReplanNow) { ReplanNow = false; wanders = Math.Max(wanders, patience); }
                 if (wanders >= 1 || g.KnownLength > 3000)          // after every leg of looking: is there somewhere good yet?
                 {
-                    var w = g.FindSite(sp, wanders >= patience + 3);
+                    // a spider that has gone a long time without a web stops being choosy: any sound site will do
+                    bool desperate = noWebT > 900;
+                    if (desperate && !desperateLogged) { desperateLogged = true; M.Log("STALL: no web for " + (int)(noWebT / 60) + " min (last site: " + g.SiteWhy + ", fit " + (int)(g.LastFit * 100) + "%); settling for whatever it can find"); }
+                    var w = g.FindSite(sp, desperate || wanders >= patience + 3);
+                    if (w == null && desperate) w = g.FindSite(sp, true, true);
                     // it holds out for something like what it had in mind, settling for less the longer it looks (or the hungrier it gets)
-                    float need = Math.Max(0, 0.55f - 0.05f * Math.Max(0, wanders - patience) - 0.5f * g.Hunger);
+                    float need = desperate ? 0 : Math.Max(0, 0.55f - 0.05f * Math.Max(0, wanders - patience) - 0.5f * g.Hunger);
                     if (w != null && g.LastFit < need && !g.IsHouse)
                     {
                         M.Log("SURVEY: the best it knows is a poor fit (" + (int)(g.LastFit * 100) + "%); keeps looking");

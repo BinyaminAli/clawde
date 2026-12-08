@@ -227,12 +227,20 @@ namespace DeskSpider
                 }
                 // a moving pointer is the most interesting thing on the screen
                 if (g.Time > peekCd && V2.Dist(g.CursorPos, sp.Pos) < 260 && !g.MouseBusy) { yield return Peek(); continue; }
+                var ant = AntTarget(400); if (ant != null) { yield return HuntAnt(ant); continue; }
                 V2 gap; Seg gapSeg;
                 bool forceGap = g.Debug && File.Exists(Path.Combine(Plat.DataDir, "gap.flag"));
                 if ((forceGap || (g.Time > gapCd && M.Chance(0.35f))) && FindGap(out gap, out gapSeg)) { yield return GapLeap(gap, gapSeg); continue; }
-                float r = M.R(0, 1);
-                if (r < 0.45f) { yield return Wander(); continue; }
-                if (r < 0.7f && g.Light > 0.5f)
+                float[] jsc = {
+                    0.25f + 0.8f * g.Curiosity + 0.4f * g.Hunger - 0.5f * g.Fatigue,      // 0 wander
+                    g.Light > 0.5f ? 0.3f + 0.6f * g.Chill + 0.5f * g.Fatigue : 0,       // 1 bask in the warm light
+                    0.25f + 0.3f * (1 - g.Hunger),                                     // 2 groom
+                    g.Light < 0.4f ? 0.3f + 0.9f * g.Fatigue : 0.1f * g.Fatigue,         // 3 rest (they sleep at night)
+                };
+                int jp = Pick(jsc);
+                if (jp == 0) { yield return Wander(); continue; }
+                if (jp == 3) { yield return Rest(); continue; }
+                if (jp == 1)
                 {
                     State = "bask"; float t = 0, dur = M.R(6, 16);
                     g.Track("basking", () => State == "bask" ? t / dur : -1);
@@ -454,6 +462,7 @@ namespace DeskSpider
             foreach (var c in w.Chords)
             {
                 if (sp.Interrupted) yield break;
+                if (TornApart(w)) { yield return RestartBuild(w); yield break; }
                 if (w.Damaged) { yield return MendBuild(w); if (sp.Interrupted) yield break; State = "build-tangle"; }
                 Node a = c[0].A, b = c[1].B;
                 if ((!a.Active && !a.Pinned) || (!b.Active && !b.Pinned)) continue;

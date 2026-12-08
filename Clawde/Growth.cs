@@ -15,6 +15,7 @@ namespace DeskSpider
     class Exuvia
     {
         public V2 Anchor; public float S, T, Rope, RestT, GroundT; public bool Falling, Landed;
+        public IntPtr OnH; float airT; bool touching;      // the window it is lying on, so it rides along when that moves
         public V2[] P, Prev;                  // 0 = front of the body (cephalothorax), 1 = abdomen, then 4 joints per leg
         public List<int[]> Sticks = new List<int[]>(); public List<float> Rest = new List<float>(), Stiff = new List<float>();
         public int Legs { get { return (P.Length - 2) / 4; } }
@@ -69,6 +70,8 @@ namespace DeskSpider
                 }
                 else Collide(world);
             }
+            airT = touching ? 0 : airT + dt; touching = false;
+            if (airT > 0.3f) OnH = IntPtr.Zero;
             if (Falling)
             {
                 float mv = 0; for (int i = 0; i < P.Length; i++) mv = Math.Max(mv, (P[i] - Prev[i]).Len);
@@ -82,12 +85,24 @@ namespace DeskSpider
         {
             for (int i = 0; i < P.Length; i++)
             {
+                // the top of the taskbar is a floor too (the screen edge behind it isn't)
+                foreach (var w in world.Wins)
+                {
+                    if (w.Cls == null || !w.Cls.EndsWith("TrayWnd") || P[i].X < w.R.L || P[i].X > w.R.R) continue;
+                    float c = w.R.T;
+                    if (Prev[i].Y <= c + 0.5f && P[i].Y >= c - 0.01f) { touching = true; OnH = IntPtr.Zero; }
+                    if (Prev[i].Y <= c + 0.5f && P[i].Y > c) { P[i].Y = c; Prev[i].X = P[i].X - (P[i].X - Prev[i].X) * 0.5f; Prev[i].Y = P[i].Y + (P[i].Y - Prev[i].Y) * 0.2f; }
+                }
                 foreach (var s in world.Segs)
                 {
                     if (!s.Hz || s.N.Y > -0.5f || P[i].X < s.A || P[i].X > s.B) continue;
+                    bool hidden = false;
+                    foreach (var w in world.Wins) if (w.Cls != null && w.Cls.EndsWith("TrayWnd") && s.C >= w.R.T - 2 && s.C <= w.R.B + 2 && P[i].X >= w.R.L && P[i].X <= w.R.R) hidden = true;
+                    if (hidden) continue;
+                    if (Prev[i].Y <= s.C + 0.5f && P[i].Y >= s.C - 0.01f) { touching = true; OnH = s.Hwnd; }
                     if (Prev[i].Y <= s.C + 0.5f && P[i].Y > s.C) { P[i].Y = s.C; Prev[i].X = P[i].X - (P[i].X - Prev[i].X) * 0.5f; Prev[i].Y = P[i].Y + (P[i].Y - Prev[i].Y) * 0.2f; }
                 }
-                if (P[i].Y > world.V.B - 1) { P[i].Y = world.V.B - 1; Prev[i].X = P[i].X - (P[i].X - Prev[i].X) * 0.5f; }
+                if (P[i].Y > world.V.B - 1) { touching = true; P[i].Y = world.V.B - 1; Prev[i].X = P[i].X - (P[i].X - Prev[i].X) * 0.5f; }
             }
         }
     }
@@ -115,7 +130,7 @@ namespace DeskSpider
                 Growth = (float)J.D(d, "growth", 0);
                 Trust = (float)J.D(d, "trust", 0.15);
                 LegacyWebs = J.B(d, "legacy_webs");
-                BroodLoad(d); FamilyLoad(d); SkinsLoad(d); TraitsLoad(d); SpeciesLoad(d);
+                BroodLoad(d); PlacesLoad(d); FamilyLoad(d); SkinsLoad(d); TraitsLoad(d); SpeciesLoad(d);
                 var rc = J.A(J.Get(d, "rgb")); if (rc != null && rc.Length == 3 && !ArgColor) { Rgb = new int[] { (int)J.Num(rc[0], 0), (int)J.Num(rc[1], 0), (int)J.Num(rc[2], 0) }; savedRgb = true; ApplyColor(); }
                 if (J.Get(d, "traits") == null) SaveSelf();
             }
@@ -127,7 +142,7 @@ namespace DeskSpider
             try
             {
                 var d = new Dictionary<string, object> { { "stage", Stage }, { "growth", Math.Round(Growth, 3) }, { "trust", Math.Round(Trust, 3) }, { "legacy_webs", LegacyWebs } };
-                BroodSave(d); FamilySave(d); SkinsSave(d); if (traitsSet) TraitsSave(d); SpeciesSave(d);
+                BroodSave(d); PlacesSave(d); FamilySave(d); SkinsSave(d); if (traitsSet) TraitsSave(d); SpeciesSave(d);
                 if (savedRgb) d["rgb"] = Rgb;
                 File.WriteAllText(SelfPath, J.Str(d));
             }
@@ -155,11 +170,26 @@ namespace DeskSpider
             for (int i = Skins.Count - 1; i >= 0; i--)
             {
                 var e = Skins[i]; e.T += dt;
-                e.Step(dt, Online ? Wind : 0, World, CursorPos, CursorVel);
-                bool gone = e.P[1].Y > World.V.B + 60 || (e.Landed && e.GroundT > 1800);
-                if (!e.Falling && e.T > 6 * 3600 - 1) { e.Cut(); continue; }       // the old thread finally gives
-                if (gone) { Skins.RemoveAt(i); SaveSelf(); }
+                // lying on a window that moves: carried along, lagging a little so it wobbles; if the window goes, it drops
+                if (e.OnH != IntPtr.Zero)
+                {
+                    Win a, b;
+                    if (!World.Cur.TryGetValue(e.OnH, out b)) { e.OnH = IntPtr.Zero; e.Landed = false; e.RestT = 0; }
+                    else if (World.Prev.TryGetValue(e.OnH, out a) && (a.R.L != b.R.L || a.R.T != b.R.T))
+                    {
+                        V2 d = new V2(b.R.L - a.R.L, b.R.T - a.R.T);
+                        for (int k = 0; k < e.P.Length; k++) { e.P[k] += d; e.Prev[k] += d * 0.8f; }
+                        e.Landed = false; e.RestT = 0;
+                    }
+                }
+                if (e.Landed && CursorVel.Len > 60) foreach (var q in e.P) if (V2.Dist(q, CursorPos) < 14 * e.S + 4) { e.Landed = false; e.RestT = 0; break; }
+                if (e != dragSkin) e.Step(dt, Online ? Wind : 0, World, CursorPos, CursorVel);
+                bool off = e.P[1].Y > World.V.B + 60;
+                // after half an hour or so it is brittle and crumbles to dust that drifts off on the air
+                if (!off && e != dragSkin && e.T > 1800 + 600 * (i % 3) && (e.Landed || e.T > 2700)) { Crumble(e); off = true; }
+                if (off) { Skins.RemoveAt(i); SaveSelf(); }
             }
+            UpdateDust(dt);
         }
 
         uint BodyColor(uint normal)
@@ -173,7 +203,7 @@ namespace DeskSpider
         {
             foreach (var e in Skins)
             {
-                float fade = e.Landed ? Math.Max(0, 1 - (e.GroundT - 1740) / 60) : e.T > 6 * 3600 - 60 ? 0.6f : 1;
+                float fade = 1 - 0.35f * M.Clamp((e.T - 1200) / 600f, 0, 1);    // greying as it dries out
                 int a = (int)(150 * fade); if (a <= 0) continue;
                 uint c = Canvas.Col(a, 215, 200, 175), th = Canvas.Col(a / 2, 220, 220, 225);
                 V2 f = (e.P[0] - e.P[1]).Norm(); if (f.Len2 < 0.5f) f = new V2(1, 0); V2 u = f.Right();
@@ -182,6 +212,72 @@ namespace DeskSpider
                 Cv.Ellipse(e.P[1], f, u, 8.5f * e.S, 6 * e.S, 16, c, 0);
                 for (int l = 0; l < e.Legs; l++) { int h = 2 + l * 4; for (int k = 0; k < 3; k++) Cv.Line(e.P[h + k], e.P[h + k + 1], c, 0); }
             }
+        }
+
+        // ---------------- dust: what a crumbled skin turns into, drifting on the air and settling out
+        class Mote { public V2 P, V; public float Life, Max; }
+        readonly List<Mote> dust = new List<Mote>();
+        void Crumble(Exuvia e)
+        {
+            M.Log("an old moult skin crumbled to dust");
+            foreach (var st in e.Sticks)
+            {
+                V2 a = e.P[st[0]], b = e.P[st[1]];
+                int n = Math.Max(1, (int)(V2.Dist(a, b) / 4));
+                for (int k = 0; k < n && dust.Count < 400; k++)
+                {
+                    var m = new Mote(); m.P = V2.Lerp(a, b, M.R(0, 1)); m.V = new V2(M.R(-8, 8), M.R(-14, 2)); m.Max = m.Life = M.R(40, 110);
+                    dust.Add(m);
+                }
+            }
+        }
+        void UpdateDust(float dt)
+        {
+            if (dust.Count == 0) return;
+            float w = Online ? Wind : 0;
+            foreach (var m in dust)
+            {
+                m.V += new V2(w * 0.25f - m.V.X * 0.4f + M.R(-20, 20), 3 - m.V.Y * 0.4f + M.R(-14, 14)) * dt;   // carried by the air, sinking slowly
+                if (CursorVel.Len > 60 && V2.Dist(m.P, CursorPos) < 30) m.V += CursorVel * 0.05f * dt * 10;
+                m.P += m.V * dt; m.Life -= dt;
+            }
+            dust.RemoveAll(m => m.Life <= 0 || m.P.Y > World.V.B + 10);
+        }
+        void DrawDust()
+        {
+            foreach (var m in dust)
+            {
+                float k = Math.Min(1, m.Life / 15f) * Math.Min(1, (m.Max - m.Life) / 2f + 0.3f);
+                Cv.Dot(m.P, Canvas.Col((int)(120 * k), 205, 192, 170), 0);
+            }
+        }
+
+        // ---------------- picking a skin up and flinging it
+        Exuvia hoverSkin, dragSkin; int dragSkinPt;
+        void UpdateSkinDrag(float dt)
+        {
+            if (dragSkin != null)
+            {
+                if (!LDown() || !Skins.Contains(dragSkin)) { dragSkin.Landed = false; dragSkin.RestT = 0; dragSkin = null; return; }
+                var e = dragSkin;
+                e.Prev[dragSkinPt] = e.P[dragSkinPt]; e.P[dragSkinPt] = cursor;     // the held point follows the pointer, so letting go throws it
+                e.Landed = false; e.RestT = 0; e.OnH = IntPtr.Zero;
+                e.Step(dt, Online ? Wind : 0, World, cursor, new V2(0, 0));
+                e.P[dragSkinPt] = cursor;
+                return;
+            }
+            hoverSkin = null;
+            if (hoverSpider || hoverSpring != null || dragSpider || dragNode != null) return;
+            float best = 9;
+            foreach (var e in Skins) foreach (var q in e.P) { float d = V2.Dist(q, cursor); if (d < best) { best = d; hoverSkin = e; } }
+        }
+        bool GrabSkin()
+        {
+            if (hoverSkin == null) return false;
+            dragSkin = hoverSkin; float best = float.MaxValue;
+            for (int k = 0; k < dragSkin.P.Length; k++) { float d = V2.Dist(dragSkin.P[k], cursor); if (d < best) { best = d; dragSkinPt = k; } }
+            Journal.Milestone("skin_toy", "Someone played with my old skin");
+            return true;
         }
 
         public void LeaveSkin(V2 anchor)
@@ -197,6 +293,7 @@ namespace DeskSpider
                 pts.Add(c + (l.Hip - c) * 0.9f); pts.Add(c + (l.Knee - c) * 0.8f); pts.Add(c + (l.Ankle - c) * 0.75f); pts.Add(c + (l.Tip - c) * 0.7f);
             }
             e.P = pts.ToArray(); e.Rope = Math.Max(4, V2.Dist(anchor, e.P[1])); e.Rig();
+            e.Cut();                                      // let go at once: it drops, it isn't left hanging in the web
             Skins.Add(e);
             if (Skins.Count > 4) Skins.RemoveAt(0);
             SaveSelf();
@@ -226,6 +323,7 @@ namespace DeskSpider
                 var pts = new List<V2>(); for (int i = 7; i + 1 < f.Length; i += 2) pts.Add(new V2(f[i], f[i + 1]));
                 if (pts.Count < 2 || (pts.Count - 2) % 4 != 0) continue;
                 e.P = pts.ToArray(); e.Rig();
+                if (!e.Falling) e.Cut();
                 Skins.Add(e);
             }
         }

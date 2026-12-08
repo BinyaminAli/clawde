@@ -212,7 +212,7 @@ namespace DeskSpider
             if (Time < exploreUntil) { float d = V2.Dist(Sp.Pos, hub); f *= (1 + d / 900) * (1 + d / 900); }
             // prefer flight paths: places where flying prey has been seen recently
             int n = 0; foreach (var p in preyMap) if (V2.Dist(p.P, hub) < 250) n++;
-            return f * (1 + Math.Min(1.5f, n * 0.12f));
+            return f * (1 + Math.Min(1.5f, n * 0.12f)) * PlaceScore(hub);   // and what it remembers of the place
         }
 
         // ---------------- prey map: where flying insects have been seen (only what the spider actually sensed)

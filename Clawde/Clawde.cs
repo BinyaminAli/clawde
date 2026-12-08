@@ -383,9 +383,12 @@ namespace DeskSpider
 
         public float H0 { get { return (G != null && G.IsHouse ? 6 : 10) * S; } }     // a house spider is slung low between high knees
         float dashT, dashOn = 1;
-        public V2 F { get { return U.Right() * Facing; } }
+        // logic sees the facing flip at once; drawing turns the body round through depth over a fifth of a second
+        public V2 F { get { return drawing ? FD : U.Right() * Facing; } }
+        V2 FD { get { float f = faceS >= 0 ? Math.Max(0.22f, faceS) : Math.Min(-0.22f, faceS); return U.Right() * f; } }
+        float faceS = 1, bob, abdSwing; bool drawing; V2 lastVel;
         public V2 Spin { get { return Pos - F * (19 * S); } }
-        public V2 AbdC { get { return Pos - F * (10 * S); } }
+        public V2 AbdC { get { return drawing ? Pos - F.Rot(abdSwing) * (10 * S) : Pos - F * (10 * S); } }
 
         public Spider(Game g, float s, V2 pos) { G = g; Pos = pos; SetScale(s); CurH = H0; }
 
@@ -467,8 +470,15 @@ namespace DeskSpider
             if (Mode == SMode.Walk) UpdateWalk(dt);
             else if (Mode == SMode.Fall) UpdateFall(dt);
             else UpdateGrab(dt);
-            UpdateLegs(dt);
+            faceS = faceS < Facing ? Math.Min(Facing, faceS + dt * 11) : Math.Max(Facing, faceS - dt * 11);
+            // the abdomen swings out on turns and lags on starts and stops
+            V2 acc = (Vel - lastVel) / Math.Max(dt, 1e-3f); lastVel = Vel;
+            float want = Mode == SMode.Walk ? M.Clamp(-V2.Dot(acc, U) * 0.00025f * Facing, -0.22f, 0.22f) : 0;
+            abdSwing = M.Lerp(abdSwing, want, Math.Min(1, dt * 6));
+            drawing = true; UpdateLegs(dt); drawing = false;
         }
+        // the body lifts a touch as each set of legs swings through
+        V2 BobOff { get { return Mode == SMode.Walk ? U * (bob * 1.1f * S) : new V2(0, 0); } }
 
         void RotateU(V2 target, float rate)
         {
@@ -749,14 +759,15 @@ namespace DeskSpider
             V2 F = this.F;
             float webMix = M.Clamp(1 - CurH / H0, 0, 1);
             bool canStep = Mode == SMode.Walk && !Limp;
-            int stepping = 0; bool g0 = false, g1 = false;
-            for (int i = 0; i < 8; i++) if (Legs[i].Stepping) { stepping++; if (Group(i) == 0) g0 = true; else g1 = true; }
+            int stepping = 0; bool g0 = false, g1 = false; float sw = 0;
+            for (int i = 0; i < 8; i++) if (Legs[i].Stepping) { stepping++; if (Group(i) == 0) g0 = true; else g1 = true; sw += (float)Math.Sin(Math.PI * Math.Min(1, Legs[i].T)); }
+            bob = M.Lerp(bob, Math.Min(1, sw / 3f), Math.Min(1, dt * 12));
             if (HitFlash > 0) HitFlash -= dt;
             for (int i = 0; i < 8; i++)
             {
                 Leg L = Legs[i]; int side = L.Near ? -1 : 1;
                 if (L.Lost) { L.Planted = false; L.Stepping = false; L.Hip = Pos + F * L.HipF; L.Knee = L.Ankle = L.Tip = L.Foot = L.Hip + F * (2 * S) - U * (2 * S); continue; }
-                L.Hip = Pos + F * L.HipF + U * ((L.Near ? 0.5f : 1.5f) * S);
+                L.Hip = Pos + BobOff + F * L.HipF + U * ((L.Near ? 0.5f : 1.5f) * S);
                 bool house = G != null && G.IsHouse;
                 float fx = L.RestF + (L.Near ? 0 : (house ? 6 : 3) * S);
                 float uy = M.Lerp(-CurH, side * (house ? 24 : 15) * S, webMix);
@@ -843,6 +854,12 @@ namespace DeskSpider
         }
 
         public void Draw(Canvas c, uint col, uint dim, uint halo, uint silk, uint silkHalo)
+        {
+            V2 keep = Pos; Pos += BobOff; drawing = true;
+            try { DrawInner(c, col, dim, halo, silk, silkHalo); }
+            finally { Pos = keep; drawing = false; }
+        }
+        void DrawInner(Canvas c, uint col, uint dim, uint halo, uint silk, uint silkHalo)
         {
             V2 F = this.F;
             float webMix = M.Clamp(1 - CurH / H0, 0, 1);
@@ -1272,12 +1289,13 @@ namespace DeskSpider
                 }
                 var lp0 = LandedPrey(500);
                 if (lp0 != null) { yield return StalkFly(lp0); continue; }
-                if (g.Online && (g.Energy < 70 || g.PilferTest) && M.Chance(g.PilferTest ? 1f : 0.5f))
+                var ant0 = AntTarget(350); if (ant0 != null) { yield return HuntAnt(ant0); continue; }
+                if (g.Online && (g.Energy < 70 || g.PilferTest) && M.Chance(g.PilferTest ? 1f : 0.15f + 0.7f * g.Hunger))
                 {
                     ForeignWeb pw; var pt = PilferTarget(out pw);
                     if (pt != null) { g.PilferTest = false; yield return Pilfer(pw, pt); continue; }
                 }
-                if (g.Online && g.Energy < 60 && g.Time > scoutCd && M.Chance(0.5f))
+                if (g.Online && g.Energy < 60 && g.Time > scoutCd && M.Chance(0.2f + 0.6f * g.Hunger + 0.3f * g.Curiosity))
                 {
                     var sw = ScoutTarget();
                     if (sw != null) { yield return Scout(sw); continue; }
@@ -1318,7 +1336,8 @@ namespace DeskSpider
                     continue;
                 }
                 weatherWaits = 0;
-                if (wanders >= 1 || M.Chance(g.Light > 0.7f ? 0.35f : 0.85f))
+                if (g.Fatigue > 0.7f && g.Hunger < 0.7f && M.Chance(0.6f)) { yield return Rest(); continue; }
+                if (wanders >= 1 || M.Chance((g.Light > 0.7f ? 0.35f : 0.85f) * (1.2f - 0.6f * g.Curiosity)))
                 {
                     var w = g.FindSite(sp, wanders >= 3);
                     if (w != null) { wanders = 0; yield return Build(w); continue; }
@@ -1347,7 +1366,15 @@ namespace DeskSpider
             if (cand.Count == 0) foreach (var s in segs) if (s.Len >= 30) cand.Add(s);
             if (cand.Count > 0)
             {
-                var s = cand[M.Rng.Next(cand.Count)];
+                // curious: the unknown pulls; settled: it keeps to its home ground. Either way, bad memories push away.
+                var ws = new float[cand.Count];
+                for (int k = 0; k < cand.Count; k++)
+                {
+                    V2 mid = cand[k].At((cand[k].A + cand[k].B) / 2f); float fam = g.Familiar(mid);
+                    ws[k] = (float)Math.Sqrt((0.6f + (g.Curiosity > 0.5f ? (1 - fam) * 2 * g.Curiosity : fam * 1.5f * (1 - g.Curiosity))) * g.PlaceScore(mid));
+                }
+                int pk = Pick(ws);
+                var s = cand[pk < 0 ? M.Rng.Next(cand.Count) : pk];
                 float lo = s.A + 15, hi = s.B - 15;
                 if (!g.Exploring)
                 {
@@ -1397,6 +1424,9 @@ namespace DeskSpider
                 foreach (var x in g.World.Segs) M.Log("  seg h" + x.Hwnd + " s" + x.Side + " c" + x.C + " [" + x.A + "," + x.B + "]");
             }
             int m = w.Verts.Count;
+            // remember where every node is meant to sit, so damage while building can be told from the plan
+            foreach (var nd in w.Nodes) { nd.Home = nd.P; nd.HasHome = true; }
+            buildGiveUps = 0;
             yield return GoNode(w.Verts[0], 95);
             if (!goOk) { Abort(w); yield break; }
             // survey: before committing silk, a spider pauses at the spot, tastes the air and walks the anchor line
@@ -1452,11 +1482,12 @@ namespace DeskSpider
                     if (!goOk) { Abort(w); yield break; }
                 }
             }
+            if (TornApart(w)) { yield return RestartBuild(w); yield break; }
             if (w.Damaged) { yield return MendBuild(w); if (sp.Interrupted) yield break; }
             if (w.Tangle)
             {
                 yield return BuildTangle(w);
-                if (sp.Interrupted) yield break;
+                if (sp.Interrupted || !w.Building) yield break;   // (or it was torn apart and started over)
             }
             else
             {
@@ -1495,8 +1526,8 @@ namespace DeskSpider
             {
                 int k = w.Advanced ? RadialOrder(k0, kk, nR) : (k0 + kk) % nR;
                 if (laid[k]) continue;
+                if (TornApart(w)) { yield return RestartBuild(w); yield break; }
                 if (w.Damaged) { yield return MendBuild(w); if (sp.Interrupted) yield break; }
-                if (!w.Verts[0].Pinned && !w.Verts[0].Active) { Abort(w); yield break; }
                 Node rk = w.RadEnd[k];
                 if (!rk.Active && !rk.Pinned) continue;
                 yield return GoNode(rk, 85);
@@ -1515,8 +1546,8 @@ namespace DeskSpider
             Node cur = null;
             foreach (var s in w.Spiral)
             {
+                if (TornApart(w)) { yield return RestartBuild(w); yield break; }
                 if (w.Damaged) { yield return MendBuild(w); if (sp.Interrupted) yield break; cur = null; State = "build-spiral"; }
-                if (!w.Verts[0].Pinned && !w.Verts[0].Active) { Abort(w); yield break; }
                 if (!s.A.Active || !s.B.Active || s.Broken) continue;
                 if (cur != s.A)
                 {
@@ -1534,9 +1565,12 @@ namespace DeskSpider
             }
             }
             if (w.Advanced) foreach (var a in w.Aux) g.EatSilk(a);      // the last of the scaffolding
+            if (TornApart(w)) { yield return RestartBuild(w); yield break; }
             if (w.Damaged) { yield return MendBuild(w); if (sp.Interrupted) yield break; }
+            buildRestarts = 0;
             w.Building = false; w.Complete = true; BuildingWeb = null; w.BuiltT = g.Time;
             g.Journal.Count("webs"); g.Journal.Milestone("first_web", "First web");
+            g.BestWebCheck(w);
             if (w.Tangle) g.Journal.Milestone("first_tangle", "First tangle web");
             else if (w.Advanced) g.Journal.Milestone("first_orb", "First full orb web");
             if (w.Variant.Contains("sector")) g.Journal.Milestone("first_sector", "First web with an open sector");
@@ -1619,6 +1653,8 @@ namespace DeskSpider
                         continue;
                     }
                 }
+                var intr = Intruder(w);
+                if (intr != null && sp.Mode == SMode.Walk) yield return WarnOff(w, intr);
                 if (g.Time > shakeCd && g.Rain < 0.05f && sp.Mode == SMode.Walk && g.WetShare(w) > 0.35f)
                 {
                     // rain's over: bounce the web so the beads fall instead of weighing it down
@@ -1825,7 +1861,7 @@ namespace DeskSpider
                     t += g.Dt; yield return null;
                 }
                 sp.Wiggle = false;
-                w.Catches++; w.LastCatchT = g.Time; w.Idle = 0; w.Wear = Math.Min(1, w.Wear + 0.02f);
+                g.NotePlace(w.Hub.P, "catch"); w.Catches++; w.LastCatchT = g.Time; w.Idle = 0; w.Wear = Math.Min(1, w.Wear + 0.02f);
                 State = "drag";
                 M.Log("HUNT: bit the " + f.Kind + " and drags it back to the funnel");
             }
@@ -1842,7 +1878,7 @@ namespace DeskSpider
                     t += g.Dt; yield return null;
                 }
                 f.Wrapped = true; f.Wrap = 1; sp.Wiggle = false;
-                w.Catches++; w.LastCatchT = g.Time; w.Idle = 0; w.Wear = Math.Min(1, w.Wear + 0.02f);
+                g.NotePlace(w.Hub.P, "catch"); w.Catches++; w.LastCatchT = g.Time; w.Idle = 0; w.Wear = Math.Min(1, w.Wear + 0.02f);
                 if (g.Energy > 96 && g.Online && f.NetId >= 0)
                 {
                     // not hungry: leave the bundle hanging in the web for later
@@ -2085,7 +2121,16 @@ namespace DeskSpider
             peaceItem.Click += delegate { Peace = !Peace; peaceItem.Checked = Peace; };
             menu.Opening += delegate { peaceItem.Checked = Peace; };
             menu.Items.Add(peaceItem);
+            var soundItem = new ToolStripMenuItem("Sounds") { Checked = SoundOn };
+            soundItem.Click += delegate { SoundOn = !SoundOn; soundItem.Checked = SoundOn; if (SoundOn) PlaySound("chime"); };
+            menu.Opening += delegate { soundItem.Checked = SoundOn; };
+            menu.Items.Add(soundItem);
             menu.Items.Add("Save a photo of the web", null, delegate { SaveWebPhoto(); });
+            menu.Items.Add("Photo album...", null, delegate
+            {
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Clawde");
+                try { Directory.CreateDirectory(dir); Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true }); } catch { }
+            });
             var adopt = new ToolStripMenuItem("Adopt a spider");
             foreach (var spc in SpeciesIds) { string sid = spc; adopt.DropDownItems.Add(char.ToUpper(SpeciesName(sid)[0]) + SpeciesName(sid).Substring(1), null, delegate { AdoptSpider(sid); }); }
             menu.Items.Add(adopt);
@@ -2227,7 +2272,7 @@ namespace DeskSpider
             UpdateFlies(dt);
             Sp.Update(dt);
             if (FlyStream > 0) { flyStreamAcc += dt * FlyStream / 60f; if (flyStreamAcc >= 1) { int n = (int)flyStreamAcc; flyStreamAcc -= n; ReleaseFlies(n); } }
-            Sp.UpdateShed(dt); UpdateHusks(dt); UpdateGrowth(dt); UpdateBrood(dt); UpdateMale(dt); UpdateWeatherMood(dt); UpdateDrips(dt);
+            Sp.UpdateShed(dt); UpdateHusks(dt); UpdateGrowth(dt); UpdateBrood(dt); UpdateMale(dt); UpdateWeatherMood(dt); UpdateDrips(dt); UpdateDrives(dt); UpdatePlaces(dt); UpdateReactions(dt); UpdateAnts(dt);
             Br.Update(dt);
             NetUpdate(dt);
 #if !MAC
@@ -2242,11 +2287,19 @@ namespace DeskSpider
                 if (File.Exists(af)) { string sp2 = "jumper"; try { sp2 = File.ReadAllText(af).Trim(); File.Delete(af); } catch { } AdoptSpider(sp2); }
             }
 #endif
+            if (Debug && FrameNo % 30 == 0 && Br.State == "build-spiral" && Br.BuildingWeb != null && File.Exists(Path.Combine(Plat.DataDir, "ripbuild.flag")))
+            {
+                // the user's test: tear a third of a web out while the spider is laying the spiral
+                File.Delete(Path.Combine(Plat.DataDir, "ripbuild.flag"));
+                int n = 0; foreach (var sp2 in Br.BuildingWeb.Springs) if (sp2.Active && M.Chance(0.33f)) { Break(sp2); n++; }
+                M.Log("DEBUG ripped " + n + " strands mid-build");
+            }
             if (Debug && FrameNo % 30 == 0 && File.Exists(Path.Combine(Plat.DataDir, "break.flag")))
             {
+                double frac = 0.12; try { double.TryParse(File.ReadAllText(Path.Combine(Plat.DataDir, "break.flag")).Trim(), out frac); if (frac <= 0) frac = 0.12; } catch { }
                 File.Delete(Path.Combine(Plat.DataDir, "break.flag"));
                 var bw = Br.BuildingWeb ?? Br.MyWeb;
-                if (bw != null) { int n = 0; foreach (var sp2 in bw.Springs) if (sp2.Active && M.Chance(0.12f)) { Break(sp2); n++; } M.Log("DEBUG broke " + n); }
+                if (bw != null) { int n = 0; foreach (var sp2 in bw.Springs) if (sp2.Active && M.Chance((float)frac)) { Break(sp2); n++; } M.Log("DEBUG broke " + n); }
             }
             dbgT -= dt;
             if (Debug && dbgT <= 0)
@@ -2315,7 +2368,8 @@ namespace DeskSpider
                     }
                 }
             }
-            bool hand = hoverSpider || hoverSpring != null || dragSpider || dragNode != null || pressSpring != null;
+            UpdateSkinDrag(dt);
+            bool hand = hoverSpider || hoverSpring != null || dragSpider || dragNode != null || pressSpring != null || hoverSkin != null || dragSkin != null;
 #if MAC
             if (hand != cursorHand) { cursorHand = hand; MacPlat.SetClickThrough(Form.Handle, !hand); }
 #else
@@ -2343,6 +2397,7 @@ namespace DeskSpider
             {
                 dragSpider = true; grabOff = Sp.Pos - cursor; Sp.GrabTarget = Sp.Pos; Sp.StartGrab(); Betrayed(0.2f, "picked up");
             }
+            else if (hoverSkin != null && hoverSpring == null) GrabSkin();
             else if (hoverSpring != null && hoverSpring.Active)
             {
                 // a click only plucks the thread; the silk is pulled out only once the pointer drags it away
@@ -2366,7 +2421,7 @@ namespace DeskSpider
             float t; M.SegDist(pressAt, pressSpring.A.P, pressSpring.B.P, out t);
             V2 d = (pressSpring.B.P - pressSpring.A.P).Norm();
             FlexWeb(pressSpring.W, d.Right(), 1.2f);
-            Br.Plucked(pressSpring, t);
+            Br.Plucked(pressSpring, t); PlaySound("tick");
             pressSpring = null;
         }
         void EndDrag()
@@ -2394,8 +2449,26 @@ namespace DeskSpider
 
         // ---------------- silk physics
         float silkAcc; const float SilkStep = 1 / 120f;
+        // the spider has weight: the silk under its feet gives, so the hub dips when it settles and bounces as it walks
+        void SpiderWeight(float dt)
+        {
+            if (Sp.Mode != SMode.Walk || Sp.CurH > Sp.H0 * 0.6f || Sp.Rope) return;
+            float R = 18 * Sp.S, a = 450 * Math.Min(1.4f, BodyScale) * dt * dt;
+            foreach (var w in Webs)
+            {
+                if (w.Abandoned || w.Dragline) continue;
+                foreach (var n in w.Nodes)
+                {
+                    if (!n.Active || n.Pinned || n.Held) continue;
+                    float d = V2.Dist(n.P, Sp.Pos); if (d > R) continue;
+                    n.P.Y += a * (1 - d / R);
+                }
+            }
+        }
+
         void WebStep(float dt)
         {
+            SpiderWeight(dt);
             V2 gacc = new V2(0, (float)Rules.SilkGravity * (1 + (float)Rules.RainSilkWeight * Rain) * dt * dt);
             foreach (var w in Webs)
                 foreach (var n in w.Nodes)
@@ -2989,7 +3062,7 @@ namespace DeskSpider
             }
             Cv.Halo = false;
             DrawThought();
-            if (hoverSpider || hoverSpring != null || dragSpider || dragNode != null) Cv.HitDisc(cursor, 12);
+            if (hoverSpider || hoverSpring != null || dragSpider || dragNode != null || hoverSkin != null || dragSkin != null) Cv.HitDisc(cursor, 12);
             Cv.Present(Form.Handle);
         }
 
@@ -3012,7 +3085,8 @@ namespace DeskSpider
                 for (int i = 1; i <= 12; i++)
                 {
                     float s = i / 12f;
-                    V2 p = V2.Lerp(a, tip, s) + perp * ((float)Math.Sin(s * Math.PI * 2 + Time * 9) * 6 * (1 - e) * s);
+                    V2 p = V2.Lerp(a, tip, s) + perp * ((float)Math.Sin(s * Math.PI * 2 + Time * 9) * 6 * (1 - e) * s)
+                        + new V2(M.Clamp(Wind, -60, 60) * 0.35f, 14) * (4 * s * (1 - s) * (1 - e * 0.85f));
                     Cv.Line(prev, p, cSilk, sh); prev = p;
                 }
             }
@@ -3022,8 +3096,9 @@ namespace DeskSpider
             if (Gossamer > 0 && !Cv.Halo) DrawGossamer(sh);
             if (!Cv.Halo) DrawBrood(sh);
             if (!Cv.Halo) { DrawHusks(); DrawDrips(); }
+            DrawAnts(hh);
             foreach (var f in Flies) DrawFly(f, sh, hh);
-            if (!Cv.Halo) DrawSkins();
+            if (!Cv.Halo) { DrawSkins(); DrawDust(); }
             DrawMale(sh, hh);
             Sp.Draw(Cv, BodyColor(cSpider), cDim, hh, cSilk, sh);
             DrawEyeshine();

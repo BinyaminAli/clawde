@@ -134,7 +134,7 @@ namespace DeskSpider
         public Dictionary<int, PFly> PreyMemory = new Dictionary<int, PFly>();   // prey glimpsed in other spiders' webs
         public Dictionary<int, Creature> Creatures = new Dictionary<int, Creature>();
         public float LastStungT = -999; int lastWaspSeen = -1;
-        public float Rain, Wind, Light = 1, Hour = 12, Dew, Temp = 0.6f;
+        public float Rain, Wind, Light = 1, Hour = 12, Dew, Temp = 0.6f; public string Season = "";
         public Dictionary<int, int> ClaimResults = new Dictionary<int, int>();   // fly -> 1 ok, 0 refused
         Dictionary<string, RivalMemory> memories = new Dictionary<string, RivalMemory>();
         HashSet<string> published = new HashSet<string>();
@@ -336,7 +336,7 @@ namespace DeskSpider
                 Rain = nr; Wind = (float)J.D(wx, "wind", 0);
                 float nl = (float)J.D(wx, "light", 1);
                 if (nl < 0.35f && Light >= 0.35f) M.Log("night falls (" + J.D(wx, "hour", 0).ToString("0.0") + "h)"); else if (nl > 0.7f && Light <= 0.7f) M.Log("daybreak (" + J.D(wx, "hour", 0).ToString("0.0") + "h)");
-                Light = nl; Hour = (float)J.D(wx, "hour", 12); Dew = (float)J.D(wx, "dew", 0); Temp = (float)J.D(wx, "temp", 0.6);
+                Light = nl; Hour = (float)J.D(wx, "hour", 12); Dew = (float)J.D(wx, "dew", 0); Temp = (float)J.D(wx, "temp", 0.6); Season = J.S(wx, "season") ?? "";
             }
             foreach (var co in J.A(J.Get(m, "creatures")) ?? new object[0])
             {
@@ -377,6 +377,7 @@ namespace DeskSpider
                             if (pf.State == "wrapped") { lf.Wrapped = true; lf.Wrap = 1; }
                             Flies.Add(lf);
                             if (Debug) M.Log("fly " + pf.Id + " caught in my web");
+                            if (!lf.Wrapped) PlaySound("buzz");
                         }
                     }
                 }
@@ -803,7 +804,7 @@ namespace DeskSpider
 
         IEnumerator Decide(Rival r, out float adv, out int prio, out string mood)
         {
-            adv = Advantage(r); prio = 0; mood = null;
+            adv = Advantage(r) * (1 - 0.3f * g.Fear) * (1 + 0.15f * g.Hunger); prio = 0; mood = null;   // scared spiders back down; starving ones chance it
             float t = g.Time, d = V2.Dist(sp.Pos, r.Pos);
             bool vis = r.Visible(t);
             bool justHit = t - r.LastHitMeT < 3;

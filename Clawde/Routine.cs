@@ -20,15 +20,30 @@ namespace DeskSpider
             if (g.Chill > 0.5f && M.Chance(0.4f + 0.6f * g.Chill)) { yield return Huddle(); yield break; }
             if (g.Windy && M.Chance(0.7f)) { yield return Brace(); yield break; }
             var skin = OldSkin(); if (skin != null && M.Chance(0.5f)) { yield return ClearSkin(skin); yield break; }
-            if (g.Light > 0.7f && r < 0.18f) { yield return DayRest(); yield break; }
-            if (sac != null && r < 0.45f) { yield return VisitSac(sac); yield break; }
-            var kw = M.Chance(0.08f + 0.3f * g.Social) ? KinWeb(1100) : null;
-            if (kw != null && g.Energy > 40) { yield return VisitKin(kw); yield break; }
-            // house spiders prowl at night, well away from the web
-            if (g.IsHouse && g.Light < 0.4f && M.Chance(0.45f)) { State = "prowl"; g.Explore(15); yield return Wander(); yield break; }
-            if (r < 0.62f && !g.Windy && !g.IsHouse) { yield return Dangle(); yield break; }
-            if (r < 0.8f && w != null && Usable(w)) { yield return Inspect(w); yield break; }
-            yield return Wander();
+            var ant = g.Hunger > 0.15f ? AntTarget(380) : null;
+            if (ant != null) { yield return HuntAnt(ant); yield break; }
+            // everything else is weighed against what it wants right now
+            var kw = g.Energy > 40 ? KinWeb(1100) : null;
+            bool usable = w != null && Usable(w);
+            float[] sc = {
+                (g.Light > 0.7f ? 0.35f : 0.1f) + 1.1f * g.Fatigue + 0.6f * g.Fear,                                  // 0 rest in a retreat
+                sac != null ? 0.55f + 0.3f * g.Fear : 0,                                                             // 1 check the eggs
+                kw != null ? (0.15f + 0.5f * g.Social) * (1 - g.Hunger) : 0,                                         // 2 visit family
+                g.IsHouse && g.Light < 0.4f ? 0.5f + 0.7f * g.Curiosity + 0.4f * g.Hunger : 0,                     // 3 night prowl
+                !g.Windy && !g.IsHouse ? 0.55f * (1 - g.Fatigue) * (1 - g.Fear) + 0.2f * g.Curiosity : 0,          // 4 dangle
+                usable ? 0.35f + 0.35f * g.Tidy : 0,                                                                 // 5 inspect the frame
+                0.2f + 0.8f * g.Curiosity + 0.25f * g.Hunger - 0.4f * g.Fatigue - 0.4f * g.Fear,                    // 6 stroll
+            };
+            switch (Pick(sc))
+            {
+                case 0: if (g.Light > 0.5f) yield return DayRest(); else yield return Rest(); break;
+                case 1: yield return VisitSac(sac); break;
+                case 2: yield return VisitKin(kw); break;
+                case 3: State = "prowl"; g.Explore(15); yield return Wander(); break;
+                case 4: yield return Dangle(); break;
+                case 5: yield return Inspect(w); break;
+                default: yield return Wander(); break;
+            }
         }
 
         // lets itself down on a dragline from the hub, hangs and turns in the air, then reels itself back up

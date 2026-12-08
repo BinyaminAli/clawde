@@ -76,7 +76,10 @@ namespace SpiderArena
         static double Light { get { double h = Hour; if (h < 5.5 || h > 20.5) return 0; if (h < 7.5) return (h - 5.5) / 2; if (h > 18.5) return (20.5 - h) / 2; return 1; } }
         static double Dew { get { double h = Hour; return h > 4.5 && h < 8.5 && rain < 0.1 && Math.Abs(wind) < 45 ? 0.6 : 0; } }
         // 0 = cold, 1 = hot: coolest before dawn, warmest mid-afternoon, rain chills it
-        public static double Temp { get { return Math.Max(0, Math.Min(1, 0.5 + 0.35 * Math.Cos((Hour - 15) / 24 * 2 * Math.PI) - 0.25 * rain + spell)); } }
+        public static double Temp { get { return Math.Max(0, Math.Min(1, 0.5 + 0.35 * Math.Cos((Hour - 15) / 24 * 2 * Math.PI) - 0.25 * rain + spell + Season)); } }
+        // the time of year, from the real date: up to 0.08 warmer at midsummer and colder at midwinter
+        public static double Season { get { return 0.08 * Math.Cos((DateTime.Now.DayOfYear - 196) / 365.0 * 2 * Math.PI); } }
+        public static string SeasonName { get { int m = DateTime.Now.Month; return m == 12 || m <= 2 ? "winter" : m <= 5 ? "spring" : m <= 8 ? "summer" : "autumn"; } }
         public static void SetWeather(Dictionary<string, object> m)
         {
             if (m.ContainsKey("spell")) { spell = J.D(m, "spell", 0); spellT = 3600; Log("weather test: spell " + spell); }
@@ -86,7 +89,7 @@ namespace SpiderArena
         static Dictionary<string, object> WeatherMsg()
         {
             return new Dictionary<string, object> { { "rain", Math.Round(rain, 3) }, { "wind", Math.Round(wind + gust, 1) },
-                { "hour", Math.Round(Hour, 2) }, { "light", Math.Round(Light, 2) }, { "dew", Dew }, { "temp", Math.Round(Temp, 2) } };
+                { "hour", Math.Round(Hour, 2) }, { "light", Math.Round(Light, 2) }, { "dew", Dew }, { "temp", Math.Round(Temp, 2) }, { "season", SeasonName } };
         }
 
         static uint cRain = Canvas.Col(22, 200, 212, 235), cSplash = Canvas.Col(140, 210, 222, 240);

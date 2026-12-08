@@ -72,9 +72,19 @@ Clawde updates itself. Each time it starts, the splash screen checks GitHub for 
   - after a shower it bounces the web to shake the rain off, and at night its eyes catch the light;
   - weather moods: cold makes it sluggish and keeps it tucked in at home, and a strong wind stops it spinning or dangling and has it clinging to its hub. Warm evenings bring the moths out, and it waits keenly at the hub;
   - a rare spider-hunting wasp (blue-black with orange wings) visits on warm, dry days. The spider freezes, faces it down or drops away.
-- **Moulting:** the cast skin is a little ragdoll. It hangs from its thread, swings in the breeze and can be batted with the pointer. Later the spider cuts it loose, and it tumbles down and lands in a heap.
+- **Moulting:** the cast skin drops away as a little ragdoll. It falls, tumbles in the wind, lands on a window top or the taskbar, rides along (wobbling) when that window moves, and you can pick it up and fling it. After half an hour or so it crumbles into dust that drifts off on the air.
 - **Eggs:** the mother guards a new sac for a while and warns off anything that comes near it, including your pointer, and she rushes back if something pokes at it. Spiderlings that stay in the family often float off on a silk thread to settle somewhere of their own.
 - **Choosing a site:** hungry spiders build bigger webs, and it prefers places where it has seen prey. It gives up on unproductive sites and wanders off to explore new ones.
+- **Drives:** what it does comes from what it wants right now: hunger, fear, discomfort (cold, wet, wind), curiosity and tiredness, each built from what is actually happening to it. The hover card shows the strongest. A hungry spider forages and raids more, a frightened one backs down from fights, a curious one roams, and a tired one rests. Jumpers sleep at night and house spiders by day.
+- **Place memory:** it remembers, across restarts, where on your desktop it caught prey, got hurt or frightened, and got rained on, and how often it has been there. Web sites and strolls lean towards good, safe, dry places and its home ground, or towards the unknown when it is curious. The memory fades over a few days, so a changed desktop is relearned.
+- **Territory:** with **Housemates get along** on, a housemate wandering up to the edge of a web gets warned off: the owner raises its front legs and plucks its web hard, and the visitor backs away.
+- **Your windows:** drag a window right next to its web and it rushes to the hub and clings on, a bit less each time as it learns moving windows are harmless.
+- **Ants:** on warm dry days a trail of ants marches along a window top or the taskbar. They are physical: they drop off the end of a ledge, drift on the wind, land on whatever is below and walk on, and a flick of the pointer knocks them off. Jumping spiders pounce on them; house spiders and daddy long-legs run them down.
+- **Seasons:** the real date sets the season. Winter is colder (more huddling, fewer flies) and summer warmer.
+- **Body:** the body bobs as each set of legs swings through, the abdomen swings out on turns, and it turns round through depth instead of flipping. The web gives under its weight, so the hub dips when it settles and bounces as it walks.
+- **Building:** if the web is torn apart while it is building, it notices, eats the wreck and starts a fresh web, instead of finishing a broken one. Lighter damage is mended on the spot.
+- **Photo album:** each time it builds its best web yet, a photo goes into Pictures\Clawde\Best webs. **Photo album...** in the menu opens the folder. The journal also shows totals for its life so far.
+- **Sounds** (off by default, in the menu): a fly's buzz when one hits the web, a soft tick when you pluck a strand, and a chime for milestones.
 
 ## Layout
 

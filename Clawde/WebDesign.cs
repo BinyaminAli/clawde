@@ -396,6 +396,47 @@ namespace DeskSpider
             State = was;
         }
 
+        // ---------------- torn apart mid-build
+        int buildGiveUps, buildRestarts;
+
+        // how wrecked a web under construction is: the share of its laid structure (frame, spokes, hub, retreat
+        // lines) that is broken, or of its silk that has been dragged out of place, plus anything it couldn't re-tie
+        float BuildWreck(Web w)
+        {
+            int laid = 0, broken = 0;
+            var lists = new List<List<Spring>>();
+            if (w.Frame != null) foreach (var l in w.Frame) if (l != null) lists.Add(l);
+            foreach (var l in w.Radials) lists.Add(l);
+            lists.Add(w.HubLines);
+            foreach (var l in lists) foreach (var s in l) { if (s.Active || s.Broken) laid++; if (s.Broken && !s.Repaired) broken++; }
+            if (laid < 4) return 0;
+            int all = 0, allBroken = 0;
+            foreach (var s in w.Springs) { if (s.Active || s.Broken) all++; if (s.Broken && !s.Repaired) allBroken++; }
+            V2 sh = Shift(w); int tot = 0, bad = 0;
+            foreach (var n in w.Nodes) if (n.Active && !n.Pinned && !n.Held && n.HasHome) { tot++; if (!InPlace(n, sh, 40)) bad++; }
+            float moved = tot < 6 ? 0 : bad / (float)tot;
+            bool cornerGone = !w.Verts[0].Pinned && !w.Verts[0].Active;
+            return Math.Max(Math.Max(broken / (float)laid, 0.8f * allBroken / Math.Max(1, all)), moved) + 0.12f * buildGiveUps + (cornerGone ? 1 : 0);
+        }
+        bool TornApart(Web w) { return BuildWreck(w) > 0.22f; }
+
+        // eat what's left of the wreck and start a fresh web (here if the site still works, or somewhere near)
+        IEnumerator RestartBuild(Web w)
+        {
+            M.Log("BUILD: the web was torn apart while building (" + (int)(BuildWreck(w) * 100) + "% wrecked); clearing it and starting again");
+            g.Think(M.Chance(0.5f) ? "ugh, start again" : "it's ruined!", 2.5f);
+            g.Journal.Count("restarts");
+            State = "clear-site"; sp.Wiggle = true;
+            var live = new List<Spring>(); foreach (var s in w.Springs) if (s.Active) live.Add(s);
+            foreach (var s in live) { if (sp.Interrupted) { sp.Wiggle = false; yield break; } g.EatSilk(s); yield return Wait(0.03f); }
+            sp.Wiggle = false;
+            Abort(w); if (MyWeb == w) MyWeb = null; g.Abandon(w);
+            if (++buildRestarts > 2) { M.Log("BUILD: wrecked three times, leaving it for a while"); g.AvoidSite(w.Hub.P, 900); buildRestarts = 0; yield break; }
+            yield return Wait(M.R(1, 2.5f));
+            var nw = g.FindSite(sp) ?? g.FindSite(sp, true);
+            if (nw != null) yield return Build(nw);
+        }
+
         IEnumerator Relay(Web w, List<Spring> list, int idx)
         {
             var b = list[idx];
@@ -403,11 +444,11 @@ namespace DeskSpider
             Node a = b.A, c = b.B;
             bool aOk = Good(a, anch, sh), cOk = Good(c, anch, sh);
             if (!aOk && cOk) { var t = a; a = c; c = t; bool x = aOk; aOk = cOk; cOk = x; }
-            if (!aOk) { b.Repaired = true; yield break; }      // nothing solid to tie from: give this one up
-            if (!cOk && !c.HasHome) { b.Repaired = true; yield break; }
+            if (!aOk) { b.Repaired = true; if (BuildingWeb == w) buildGiveUps++; yield break; }      // nothing solid to tie from: give this one up
+            if (!cOk && !c.HasHome) { b.Repaired = true; if (BuildingWeb == w) buildGiveUps++; yield break; }
             yield return GoNode(a, 85);
             if (sp.Interrupted) yield break;
-            if (!goOk) { b.Repaired = true; yield break; }
+            if (!goOk) { b.Repaired = true; if (BuildingWeb == w) buildGiveUps++; yield break; }
             // a fallen or sagging end is carried back to where it belongs before the strand is tied
             bool restore = !cOk && !c.Pinned;
             if (restore) { c.P = c.Home + sh; c.PP = c.P; }

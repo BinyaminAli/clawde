@@ -15,17 +15,18 @@ namespace DeskSpider
     partial class Game
     {
 #if !MAC
-        public void SaveWebPhoto()
+        public void SaveWebPhoto() { SaveWebPhoto(false); }
+        public void SaveWebPhoto(bool auto, Web web = null)
         {
-            var w = Br.MyWeb ?? Br.BuildingWeb;
-            if (w == null) { Notify("No web to photograph right now."); return; }
+            var w = web ?? Br.MyWeb ?? Br.BuildingWeb;
+            if (w == null) { if (!auto) Notify("No web to photograph right now."); return; }
             float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue; int n = 0;
             foreach (var s in w.Springs)
             {
                 if (!s.Active) continue; n++;
                 foreach (var p in new V2[] { s.A.P, s.B.P }) { x0 = Math.Min(x0, p.X); y0 = Math.Min(y0, p.Y); x1 = Math.Max(x1, p.X); y1 = Math.Max(y1, p.Y); }
             }
-            if (n == 0) { Notify("No web to photograph right now."); return; }
+            if (n == 0) { if (!auto) Notify("No web to photograph right now."); return; }
             const float pad = 40;
             float k = M.Clamp(1400f / Math.Max(x1 - x0, y1 - y0), 2f, 6f);       // big enough to look good as a wallpaper crop
             int W = (int)((x1 - x0 + 2 * pad) * k), H = (int)((y1 - y0 + 2 * pad) * k);
@@ -90,15 +91,17 @@ namespace DeskSpider
                     using (var tb = new SolidBrush(Color.FromArgb(110, 236, 226, 214)))
                         gr.DrawString(Name + "  ·  " + DateTime.Now.ToString("d MMM yyyy HH:mm") + "  ·  " + (w.Advanced ? "orb" : "legacy") + " web, " + n + " strands", font, tb, 3 * k, H - 9 * k);
                     string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Clawde");
+                    if (auto) dir = Path.Combine(dir, "Best webs");
                     Directory.CreateDirectory(dir);
                     string file = Path.Combine(dir, Safe(Name) + "_web_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png");
                     bmp.Save(file, ImageFormat.Png);
                     M.Log("photo saved: " + file);
+                    if (auto) { Journal.Note("built its best web yet (" + n + " strands): photo in Pictures\\Clawde\\Best webs"); return; }
                     Journal.Note("had its web photographed");
                     NotifyAction("Saved a photo of the web to Pictures\\Clawde. Click to open it.", delegate { try { Process.Start(new ProcessStartInfo(file) { UseShellExecute = true }); } catch { } });
                 }
             }
-            catch (Exception e) { M.Log("photo failed: " + e.Message); Notify("Couldn't save the photo: " + e.Message); }
+            catch (Exception e) { M.Log("photo failed: " + e.Message); if (!auto) Notify("Couldn't save the photo: " + e.Message); }
         }
 #endif
     }

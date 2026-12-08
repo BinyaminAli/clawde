@@ -51,7 +51,7 @@ namespace DeskSpider
         {
             if (Has(key)) return;
             milestones.Add(new string[] { key, Now, text });
-            M.Log("MILESTONE: " + text);
+            M.Log("MILESTONE: " + text); g.PlaySound("chime");
             g.Think(text.ToLowerInvariant() + "!", 4);
             Save();
         }
@@ -118,6 +118,9 @@ namespace DeskSpider
             new[] { "moults", "moult", "moults" }, new[] { "sacs", "egg sac laid", "egg sacs laid" }, new[] { "hatches", "sac hatched", "sacs hatched" },
             new[] { "matings", "mating", "matings" }, new[] { "greets", "hello to you", "hellos to you" }, new[] { "scares", "scare", "scares" },
             new[] { "stalks", "fly stalked off the desktop", "flies stalked off the desktop" }, new[] { "visits", "family visit", "family visits" },
+            new[] { "ate_ant", "ant", "ants" }, new[] { "ate_spider", "spider eaten", "spiders eaten" }, new[] { "leaps", "mid-air catch", "mid-air catches" },
+            new[] { "gap leaps", "leap between windows", "leaps between windows" }, new[] { "squabbles", "neighbour warned off", "neighbours warned off" },
+            new[] { "warned_off", "time warned off", "times warned off" },
         };
 
         static string Summary(Dictionary<string, int> d)
@@ -146,6 +149,11 @@ namespace DeskSpider
                 sb.AppendLine("  " + label.PadRight(11) + "  " + Summary(days[k]));
             }
             if (shown == 0) sb.AppendLine("  (nothing yet)");
+            sb.AppendLine();
+            var tot = new Dictionary<string, int>();
+            foreach (var d in days.Values) foreach (var kv in d) { int v; tot.TryGetValue(kv.Key, out v); tot[kv.Key] = v + kv.Value; }
+            sb.AppendLine("LIFE SO FAR (last 60 days)");
+            sb.AppendLine("  " + Summary(tot));
             sb.AppendLine();
             sb.AppendLine("MILESTONES");
             if (milestones.Count == 0) sb.AppendLine("  (none yet)");

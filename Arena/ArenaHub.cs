@@ -32,7 +32,7 @@ namespace SpiderArena
         public Dictionary<string, object> State; public double StateT = -99;
         public double X, Y, VX, VY, FX = 1, FY;
         public int OnWebOwner = -1; public string OnWeb;
-        public double Health = Rules.MaxHealth, Stamina = Rules.MaxStamina, Energy = 80, KoUntil = -1, LastAttack = -99, LastCut = -99, FedOnT = -999;
+        public double Health = Rules.MaxHealth, Stamina = Rules.MaxStamina, Energy = 80, KoUntil = -1, LastAttack = -99, LastCut = -99, FedOnT = -999, SnackT = -99;
         public Dictionary<string, HWeb> Webs = new Dictionary<string, HWeb>();
         public Dictionary<string, int> KnownWebs = new Dictionary<string, int>();   // "owner:web" -> version last delivered
         public Dictionary<int, string> Sensing = new Dictionary<int, string>();     // peer id -> current sense
@@ -410,6 +410,9 @@ namespace SpiderArena
                 case "web_cut": Cut(c, m); break;
                 case "claim_fly": Claim(c, m); break;
                 case "eat_fly": Eat(c, m); break;
+                case "eat_snack":   // a small meal the client found for itself (an ant): a third of a fly, at most every few seconds
+                    if (T - c.SnackT > 4 && !c.Ko) { c.SnackT = T; c.Energy = Math.Min(Rules.MaxEnergy, c.Energy + Rules.FlyEnergy * 0.35); }
+                    break;
                 case "release_fly":
                     {
                         var f = FlyById(J.I(m, "fly", -1));

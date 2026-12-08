@@ -175,7 +175,7 @@ namespace DeskSpider
                 var pff = Path.Combine(BaseDir, "pilfer_" + Name + ".flag"); if (Debug && File.Exists(pff)) { try { File.Delete(pff); } catch { } PilferTest = true; }
                 var cf = Path.Combine(BaseDir, "clock.flag"); if (Debug && Online && File.Exists(cf)) { try { File.Delete(cf); } catch { } Send(new Dictionary<string, object> { { "type", "clock_test" } }); }
                 var rf = Path.Combine(BaseDir, "rain.flag"); if (Debug && Online && File.Exists(rf)) { try { File.Delete(rf); } catch { } Send(new Dictionary<string, object> { { "type", "weather_test" } }); }
-                var wf = Path.Combine(BaseDir, "wasp.flag"); if (Debug && Online && File.Exists(wf)) { try { File.Delete(wf); } catch { } Send(new Dictionary<string, object> { { "type", "spawn_creature" }, { "kind", "wasp" } }); } }
+}
             Dictionary<string, object> m; int n = 0;
             while (n++ < 400 && Net.Inbox.TryDequeue(out m)) { try { Handle(m); } catch (Exception e) { M.Log("net: " + e.Message); } }
             if (Online)

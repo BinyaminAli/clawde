@@ -477,14 +477,14 @@ namespace SpiderArena
                         foreach (var f in flies) if (f.State == "free") free++;
                         n = Math.Min(n, 60 - free);                              // a cap so a forgotten stream can't flood the desktop
                         string want = J.S(m, "kind");                            // optional: "gnat", "moth", "wasp", "fly"
-                        if (mons.Count > 0) for (int i = 0; i < n; i++) { SpawnFly(0.5); if (want != null) flies[flies.Count - 1].Kind = want; }
+                        if (mons.Count > 0) for (int i = 0; i < n; i++) { SpawnFly(0.5); if (want != null && want != "wasp") flies[flies.Count - 1].Kind = want; }
                         if (n > 1) Log("released " + n + " flies");
                     }
                     break;
                 case "clock_test": if (T - lastWeatherTest > 2) { lastWeatherTest = T; hourOffset += 6; Log("clock shifted: now " + Math.Round(Hour, 1) + "h"); } break;
                 case "weather_set": SetWeather(m); break;
                 case "weather_test": if (T - lastWeatherTest > 5) { lastWeatherTest = T; weatherT = 0; } break;
-                case "spawn_creature": if (wasps.Count == 0) { waspTimer = 0; waspForced = true; } break;
+                case "spawn_creature": break;   // (the only creature was the spider wasp, removed for good)
                 case "ping": Send(c, new Dictionary<string, object> { { "type", "pong" }, { "t", T }, { "echo", J.Get(m, "t") } }); break;
             }
         }
@@ -702,8 +702,8 @@ namespace SpiderArena
         {
             double r = rng.NextDouble();
             if (Light < 0.35) return r < 0.75 ? "moth" : r < 0.9 ? "gnat" : "fly";
-            if (Hour > 17 && Temp > 0.5) return r < 0.45 ? "moth" : r < 0.75 ? "gnat" : r < 0.97 ? "fly" : "wasp";   // warm evenings bring the moths out
-            return r < 0.66 ? "fly" : r < 0.86 ? "gnat" : r < 0.95 ? "moth" : "wasp";
+            if (Hour > 17 && Temp > 0.5) return r < 0.45 ? "moth" : r < 0.75 ? "gnat" : "fly";   // warm evenings bring the moths out
+            return r < 0.7 ? "fly" : r < 0.88 ? "gnat" : "moth";   // (no wasps: removed for good)
         }
         public static double PreyMeal(string kind) { return kind == "moth" ? 1.4 : kind == "gnat" ? 0.4 : kind == "wasp" ? 1.6 : 1; }
 

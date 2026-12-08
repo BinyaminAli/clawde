@@ -167,7 +167,7 @@ namespace DeskSpider
             // where each kind of thread crosses each radial
             // the capture area is sized to the spider and its ambition; a big frame just means long support lines around it
             float capR = Math.Min(maxR, CaptureR);
-            float spc = M.Clamp(capR / 17f, 6.5f, 12f) * spcMul, stickyMin = 24, auxSpc = spc * 3.3f;
+            float spc = M.Clamp(capR / 17f, 6.5f, 16f) * spcMul, stickyMin = 24, auxSpc = spc * 3.3f;
             if (Stage <= 2) spc *= 0.8f;                                   // youngsters spin small, fine-meshed webs
             // the open sector faces the nearest upper corner, where a spider of this habit would keep its retreat
             float secAng = 0, secHalf = 0.42f;

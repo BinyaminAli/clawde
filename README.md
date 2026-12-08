@@ -59,7 +59,7 @@ Clawde updates itself. Each time it starts, the splash screen checks GitHub for 
   - feels a catch through the web, turns, rushes, bites and wraps;
   - carries prey to the hub to feed, then drops the husk;
   - when full, it stores wrapped prey for later;
-  - prey varies: flies, quick gnats (a snack), moths (a big meal, mostly at night) and the odd wasp, which it cuts loose rather than tackle;
+  - prey varies: flies, quick gnats (a snack), and moths (a big meal, mostly at night);
   - stalks flies that land on window edges and the taskbar.
 - **Species:**
   - **orb weaver** (Clawde): wheel-shaped orb webs;
@@ -79,7 +79,6 @@ Clawde updates itself. Each time it starts, the splash screen checks GitHub for 
   - dew beads the web at dawn: drops glint in the low sun, heavy ones drip off, and it drinks them;
   - after a shower it bounces the web to shake the rain off, and at night its eyes catch the light;
   - weather moods: cold makes it sluggish and keeps it tucked in at home, and a strong wind stops it spinning or dangling and has it clinging to its hub. Warm evenings bring the moths out, and it waits keenly at the hub;
-  - a rare spider-hunting wasp (blue-black with orange wings) visits on warm, dry days. The spider freezes, faces it down or drops away.
 - **Moulting:** the cast skin drops away as a little ragdoll. It falls, tumbles in the wind, lands on a window top or the taskbar, rides along (wobbling) when that window moves, and you can pick it up and fling it. After half an hour or so it crumbles into dust that drifts off on the air.
 - **Eggs:** the mother guards a new sac for a while and warns off anything that comes near it, including your pointer, and she rushes back if something pokes at it. Spiderlings that stay in the family often float off on a silk thread to settle somewhere of their own.
 - **Choosing a site:** hungry spiders build bigger webs, and it prefers places where it has seen prey. It gives up on unproductive sites and wanders off to explore new ones.

@@ -2177,7 +2177,6 @@ namespace DeskSpider
             menu = new ContextMenuStrip();
             menu.Items.Add("Skip ahead 6 hours", null, delegate { Send(new Dictionary<string, object> { { "type", "clock_test" } }); });
             menu.Items.Add("Change the weather", null, delegate { Send(new Dictionary<string, object> { { "type", "weather_test" } }); });
-            menu.Items.Add("Summon a wasp", null, delegate { Send(new Dictionary<string, object> { { "type", "spawn_creature" }, { "kind", "wasp" } }); });
             menu.Items.Add("Release a fly", null, delegate { if (Online) Send(new Dictionary<string, object> { { "type", "spawn_fly" } }); else SpawnFly(); });
             menu.Items.Add("Release 10 flies", null, delegate { ReleaseFlies(10); });
             var styleMenu = new ToolStripMenuItem("Web style");

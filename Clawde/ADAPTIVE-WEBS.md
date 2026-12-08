@@ -19,6 +19,23 @@ on its own, keeps the existing strand-by-strand building and physics, and is tes
 | Diagnostics | Debug log only | You can't see why a site was chosen |
 | Physics | Every active strand of every web is simulated every step | Large webs and old abandoned webs will cost CPU |
 
+## Scale (acceptance criteria for every phase)
+
+Scale is not a set of size classes; it emerges from personality, life history (webs that caught well raise a
+spider's aspiration, failures lower it), silk, energy and a wide, heavy-tailed spread per decision. Over time the
+desktop should show the whole range, without debug commands or rigged layouts:
+
+- small opportunistic webs, 100-200 px;
+- established hunting webs, 300-600 px;
+- large territorial webs, 800-1,500 px;
+- now and then an exceptional project of 2,000-4,000 px or more, across windows and monitors.
+
+Total structural span and active capture area are separate. A big project can start with very long
+support lines between distant surfaces, then grow its capture area over many silk refills: hours or days
+of building, broken up by hunting, resting and recovering silk. Funnel-sheets spread through connected
+space (a gap, along the taskbar, into the next gap) and take whatever shape their history gives them.
+Not every spider builds big; some should surprise us.
+
 ## Phases
 
 ### Phase 1: perception, ambition, silk, diagnostics (shipped in v1.41)

@@ -208,6 +208,7 @@ namespace DeskSpider
         public void Abandon(Web w)
         {
             if (w == null || w.Dragline) return;
+            if (Br.MyWeb == w && !w.Abandoned) NoteWebOutcome(w);
             w.Abandoned = true; w.Building = false;
             if (Br.MyWeb == w) Br.MyWeb = null;
         }

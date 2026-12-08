@@ -14,7 +14,7 @@ namespace SpiderArena
     static partial class Hub
     {
         static List<HWasp> wasps = new List<HWasp>();
-        static double waspTimer = 120; static int nextCreature = 1; static bool waspForced;
+        static int nextCreature = 1;
 
         // Wasps hunt by motion. A spider that keeps still is only noticed at close range.
         static bool WaspSees(HWasp w, Client c)
@@ -28,20 +28,7 @@ namespace SpiderArena
         static void Fauna(double dt)
         {
             if (mons.Count == 0) return;
-            waspTimer -= dt;
-            // spider wasps hunt on warm, dry days; a summoned one comes whatever the weather
-            if (waspTimer <= 0 && !waspForced && (Light < 0.6 || rain > 0.1 || Temp < 0.45)) waspTimer = R(60, 180);
-            if (waspTimer <= 0 && (Rules.Wasps || waspForced) && clients.Count > 0 && wasps.Count == 0)
-            {
-                waspTimer = R(Rules.WaspIntervalMin, Rules.WaspIntervalMax);
-                waspForced = false;
-                var m = mons[rng.Next(mons.Count)];
-                var w = new HWasp(); w.Id = nextCreature++;
-                bool left = rng.Next(2) == 0;
-                w.X = left ? m[0] + 2 : m[2] - 2; w.Y = R(m[1] + 60, (m[1] + m[3]) / 2);
-                w.VX = left ? 120 : -120;
-                wasps.Add(w); Log("wasp " + w.Id + " arrives");
-            }
+            // (spider wasps used to arrive here. They are gone for good: they kept wrecking webs.)
             for (int i = wasps.Count - 1; i >= 0; i--)
             {
                 var w = wasps[i]; w.Age += dt; w.StingCd -= dt; w.GoalT -= dt;

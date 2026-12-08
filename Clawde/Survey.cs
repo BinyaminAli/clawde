@@ -22,7 +22,7 @@ namespace DeskSpider
 {
     class KnownSurf { public float A = float.MaxValue, B = float.MinValue; public float SeenT; }
     class WinStat { public float Obs, Moves, Gone; }
-    class SiteNote { public V2[] Poly; public float Score; public string Kind; public bool Chosen; }
+    class SiteNote { public V2[] Poly; public V2 Hub; public float Score; public string Kind; public bool Chosen; }
 
     partial class Game
     {
@@ -90,7 +90,11 @@ namespace DeskSpider
                 RC old;
                 if (lastRects.TryGetValue(w.H, out old) && (old.L != w.R.L || old.T != w.R.T || old.R != w.R.R || old.B != w.R.B))
                 {
-                    float last; if (!movedAt.TryGetValue(w.H, out last) || Time - last > 4) st.Moves++;   // one drag counts once
+                    float last; if (!movedAt.TryGetValue(w.H, out last) || Time - last > 4)
+                    {
+                        st.Moves++;   // one drag counts once
+                        if (Debug) M.Log("WINDOW: a " + w.Cls + " moved; it now trusts that kind " + (int)(100 / (1 + (st.Moves * 0.4f + st.Gone) / (st.Obs + 0.3f) * 0.25f)) + "%");
+                    }
                     movedAt[w.H] = Time;
                 }
                 lastRects[w.H] = w.R; lastCls[w.H] = w.Cls;
@@ -128,6 +132,13 @@ namespace DeskSpider
         void UpdateSilk(float dt)
         {
             if (Silk < 0) Silk = SilkCap * 0.8f;
+            if (Debug && Time > 1)
+            {
+                // test hooks: silk.flag "0.2" sets the reserve to that fraction; grand.flag sets it on a big project
+                string sf = Path.Combine(Plat.DataDir, "silk.flag"), gf = Path.Combine(Plat.DataDir, "grand.flag");
+                if (File.Exists(sf)) { float v; if (float.TryParse(File.ReadAllText(sf).Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v)) Silk = SilkCap * v; try { File.Delete(sf); } catch { } M.Log("debug: silk set to " + (int)Silk); }
+                if (File.Exists(gf)) { grandUntil = Time + 1800; try { File.Delete(gf); } catch { } M.Log("debug: grand ambition"); }
+            }
             // the glands refill slowly (about two hours from empty), faster at rest, barely at all when starving
             float regen = SilkCap / 7200f * (SilkResting ? 4 : 1) * (Energy > 30 ? 1 : 0.3f);
             // and a meal goes partly into silk
@@ -140,6 +151,17 @@ namespace DeskSpider
         public float WebCost(Web w) { float c = 0; foreach (var s in w.Springs) if (!s.Active) c += SilkCost(s); return c; }
 
         // ---------------- ambition: how big a web it wants now
+        // Aspire is life history: webs that caught well make it bolder next time, failures make it more modest.
+        public float Aspire = 1;
+        void NoteWebOutcome(Web w)
+        {
+            if (!w.Complete) { Aspire = M.Clamp(Aspire * 0.92f, 0.5f, 8); return; }
+            float hrs = w.Age / 3600f, rate = w.Catches / (hrs + 0.15f);
+            float was = Aspire;
+            if (rate > 3) Aspire *= 1.25f; else if (rate > 1) Aspire *= 1.08f; else if (hrs > 0.3f) Aspire *= 0.88f;
+            Aspire = M.Clamp(Aspire, 0.5f, 8);
+            M.Log("ASPIRE: web caught " + w.Catches + " in " + hrs.ToString("0.0") + "h; aspiration " + was.ToString("0.00") + " -> " + Aspire.ToString("0.00"));
+        }
         public float Ambition()
         {
             float a = 0.55f + 0.7f * Bold + 0.55f * Restless;                    // personality: 0.55 .. 1.8
@@ -147,16 +169,22 @@ namespace DeskSpider
             float eF = Energy < 25 ? 0.6f : Energy > 90 ? 0.8f : Energy < 70 ? 1.15f : 1f;   // hungry spiders invest in capture area; sated ones build small
             float ageF = 0.45f + 0.11f * Math.Min(Stage, AdultStage);
             float compF = 1; foreach (var r in Rivals.Values) if (V2.Dist(r.Pos, Sp.Pos) < 600) compF *= 0.85f;
-            return M.Clamp(a * silkF * eF * ageF * compF * (IsHouse ? 1.4f : IsCellar ? 1.5f : 1), 0.3f, 4f);
+            return M.Clamp(a * silkF * eF * ageF * compF * Aspire * (IsHouse ? 1.4f : IsCellar ? 1.5f : 1), 0.25f, 12f);
         }
-        float grandUntil;
+        float grandUntil, grandMul = 1;
+        // Not a size class: a wide, heavy-tailed spread around what this spider, with this history, wants. Most webs are
+        // modest; established hunters build bigger; now and then one sets its heart on something enormous.
         public float TargetSpan()
         {
-            float t = 190 * Ambition();
-            // now and then a bold, restless spider sets its heart on something huge
-            if (Time > grandUntil && Bold > 0.6f && Restless > 0.55f && Silk > SilkCap * 0.8f && M.Chance(0.12f)) { grandUntil = Time + 1800; M.Log("AMBITION: setting out to build something big"); }
-            if (Time < grandUntil) t *= 2.4f;
-            return t;
+            float g1 = (float)(Math.Sqrt(-2 * Math.Log(M.R(1e-4f, 1))) * Math.Cos(6.2832 * M.R(0, 1)));
+            float t = 200 * Ambition() * (float)Math.Exp(0.5f * g1);
+            if (Time > grandUntil && Silk > SilkCap * 0.6f && Energy > 45 && M.Chance(0.03f + 0.1f * Bold * Restless * Math.Min(1.5f, Aspire)))
+            {
+                grandUntil = Time + 3600 * 3; grandMul = M.R(3, 8);
+                M.Log("AMBITION: setting out to build something big (x" + grandMul.ToString("0.0") + ")");
+            }
+            if (Time < grandUntil) t *= grandMul;
+            return Math.Min(t, 6000);
         }
 
         // ---------------- the site search
@@ -173,8 +201,10 @@ namespace DeskSpider
             foreach (var s in World.Segs) { var k = omniscient ? s : KnownPart(s); if (k != null) segs.Add(k); }
             var cands = new List<Cand>();
             float wf = WebSizeFactor();
+            if (!IsHouse) Frameworks(sp, segs, target, cands);
+            bool templates = IsHouse || cands.Count == 0;
 
-            for (int i = 0; i < segs.Count; i++)
+            for (int i = 0; i < segs.Count && templates; i++)
             {
                 Seg h = segs[i]; if (!h.Hz) continue;
                 for (int j = 0; j < segs.Count; j++)
@@ -218,13 +248,13 @@ namespace DeskSpider
                         c.Surf = new bool[] { true, false, true, false }; c.Eh = new IntPtr[] { h.Hwnd, IntPtr.Zero, v.Hwnd, IntPtr.Zero }; c.Es = new int[] { h.Side, 0, v.Side, 0 };
                         c.Hub = (poly[0] + poly[1] + poly[2] + poly[3]) / 4f;
                     }
-                    c.Size = (float)Math.Sqrt(Math.Max(1, (a - h0) * (b - v0))); c.Score = corner ? 4 : 2.2f;
+                    c.Size = (float)Math.Sqrt(Math.Max(1, (a - h0) * (b - v0))); c.Score = corner ? 2.6f : 2.2f;
                     cands.Add(c);
                 }
             }
             // facing parallel surfaces: ceiling over floor, wall facing wall - any windows, any distance it can span
             float maxGap = Math.Max(IsCobweb ? 420 : 240, target * 2.2f);
-            for (int i = 0; i < segs.Count; i++)
+            for (int i = 0; i < segs.Count && templates; i++)
                 for (int j = 0; j < segs.Count; j++)
                 {
                     Seg p = segs[i], q = segs[j]; if (p.Hz != q.Hz || i == j || IsHouse) continue;
@@ -242,7 +272,7 @@ namespace DeskSpider
                     c.Vh = new IntPtr[] { p.Hwnd, p.Hwnd, q.Hwnd, q.Hwnd }; c.Vs = new int[] { p.Side, p.Side, q.Side, q.Side };
                     c.Surf = new bool[] { true, false, true, false }; c.Eh = new IntPtr[] { p.Hwnd, IntPtr.Zero, q.Hwnd, IntPtr.Zero }; c.Es = new int[] { p.Side, 0, q.Side, 0 };
                     c.Hub = p.Hz ? new V2(m, p.C + D * 0.45f) : new V2((p.C + q.C) / 2f, m);
-                    c.Size = (float)Math.Sqrt(D * hw * 2); c.Score = 0.4f + (p.Hwnd != IntPtr.Zero && q.Hwnd != IntPtr.Zero ? 0.6f : 0.3f);
+                    c.Size = (float)Math.Sqrt(D * hw * 2); c.Score = 2.2f + (p.Hwnd != q.Hwnd ? 0.6f : 0);    // a gap between windows is a flight path
                     cands.Add(c);
                 }
 
@@ -267,14 +297,15 @@ namespace DeskSpider
             for (int i = 0; i < cands.Count && designed.Count < 6; i++)
             {
                 var c = cands[i]; if (c.Score <= 0) break;
-                CaptureR = 60 + 120 * Ambition() * (Time < grandUntil ? 1.6f : 1);
+                // the capture area: what this spider can work and afford, whatever the span of its framework
+                CaptureR = Math.Min(c.Size * 0.9f, 55 + 110 * (float)Math.Sqrt(Ambition()) * (Time < grandUntil ? (float)Math.Sqrt(grandMul) : 1));
                 var w = Design(c.Poly, c.Vh, c.Vs, c.Surf, c.Eh, c.Es, c.Hub);
                 if (w == null || w.Hub == null) continue;
                 float cost = WebCost(w);
                 if (Silk >= 0 && cost > Silk * 1.15f) { c.Score *= 0.15f; c.Why += ", more silk than it has (" + (int)cost + "/" + (int)Silk + ")"; }
                 designed.Add(new KeyValuePair<Cand, Web>(c, w)); total += c.Score;
             }
-            foreach (var c in cands) SiteNotes.Add(new SiteNote { Poly = c.Poly, Score = c.Score, Kind = c.Kind });
+            foreach (var c in cands) SiteNotes.Add(new SiteNote { Poly = c.Poly, Hub = c.Hub, Score = c.Score, Kind = c.Kind });
             if (Debug) M.Log("SITE: " + cands.Count + " candidates from " + segs.Count + " known surfaces, target " + (int)target + "px, silk " + (int)Silk + "/" + (int)SilkCap);
             if (total <= 0) { SiteWhy = "nothing good enough"; return null; }
             float pick = M.R(0, total);
@@ -291,7 +322,69 @@ namespace DeskSpider
             }
             return designed[designed.Count - 1].Value;
         }
-        public float CaptureR = 210;     // how far the capture spiral reaches from the hub in the web being designed
+        public float CaptureR = 210;
+
+        // ---- hub-centred frameworks: from a point in open space, support lines go out to whatever known surface
+        // each direction reaches first. Obstacles block lines; the frame is whatever the surroundings allow.
+        void Frameworks(Spider sp, List<Seg> knownSegs, float target, List<Cand> cands)
+        {
+            if (knownSegs.Count == 0) return;
+            var all = World.Segs;
+            for (int t = 0; t < 60; t++)
+            {
+                var ks = knownSegs[M.Rng.Next(knownSegs.Count)];
+                float out0 = M.Chance(0.4f) ? M.R(25, 90) : target * M.R(0.25f, 1.1f);
+                V2 H = ks.At(M.R(ks.A, ks.B)) + ks.N * out0 + new V2(M.R(-1, 1), M.R(-1, 1)) * Math.Min(out0, target * 0.3f);
+                if (!World.InMon(H)) continue;
+                bool inWin = false; foreach (var w in World.Wins) if (w.R.Contains(H.X, H.Y)) inWin = true;
+                if (inWin) continue;
+                int K = 16; float off = M.R(0, 6.2832f / K), reach = target * 1.7f + 120;
+                var anc = new List<KeyValuePair<float, Node>>(); var info = new List<object[]>();
+                for (int k = 0; k < K; k++)
+                {
+                    float an = off + k * 6.2832f / K; V2 d = V2.FromAngle(an);
+                    Seg hit = null; float best = reach;
+                    foreach (var s in all)
+                    {
+                        float tt;
+                        if (s.Hz) { if (Math.Abs(d.Y) < 1e-3f) continue; tt = (s.C - H.Y) / d.Y; if (tt <= 0 || tt >= best) continue; float x = H.X + d.X * tt; if (x < s.A || x > s.B) continue; }
+                        else { if (Math.Abs(d.X) < 1e-3f) continue; tt = (s.C - H.X) / d.X; if (tt <= 0 || tt >= best) continue; float y = H.Y + d.Y * tt; if (y < s.A || y > s.B) continue; }
+                        if (V2.Dot(s.N, d) >= 0) continue;            // it can only anchor to a face that faces the hub
+                        best = tt; hit = s;
+                    }
+                    if (hit == null || best < 35) continue;
+                    V2 p = H + d * best;
+                    var kp = KnownPart(hit); if (kp == null) continue;
+                    float al = hit.Along(p); if (al < kp.A || al > kp.B) continue;   // a surface it hasn't seen there
+                    info.Add(new object[] { an, p, hit, best });
+                }
+                if (info.Count < 3) continue;
+                // the hub must be enclosed: no gap between support lines wider than ~150 degrees
+                float maxGap = 0;
+                for (int i = 0; i < info.Count; i++) { float a0 = (float)info[i][0], a1 = (float)info[(i + 1) % info.Count][0] + (i + 1 == info.Count ? 6.2832f : 0); maxGap = Math.Max(maxGap, a1 - a0); }
+                if (maxGap > 2.6f) continue;
+                // thin to at most 7 anchors, spread round the hub
+                while (info.Count > 7)
+                {
+                    int worst = 0; float wg = 99;
+                    for (int i = 0; i < info.Count; i++) { float a0 = (float)info[(i + info.Count - 1) % info.Count][0], a1 = (float)info[(i + 1) % info.Count][0]; float gsp = (float)Math.IEEERemainder(a1 - a0, 6.2832); if (gsp < 0) gsp += 6.2832f; if (gsp < wg) { wg = gsp; worst = i; } }
+                    info.RemoveAt(worst);
+                }
+                int n = info.Count; var poly = new V2[n]; var vh = new IntPtr[n]; var vs = new int[n]; var surf = new bool[n]; var eh = new IntPtr[n]; var es = new int[n];
+                float sum = 0; var hw = new HashSet<long>();
+                for (int i = 0; i < n; i++) { var s = (Seg)info[i][2]; poly[i] = (V2)info[i][1]; vh[i] = s.Hwnd; vs[i] = s.Side; sum += (float)info[i][3]; hw.Add(s.Hwnd.ToInt64() * 16 + s.Side); }
+                for (int i = 0; i < n; i++)
+                {
+                    var s0 = (Seg)info[i][2]; var s1 = (Seg)info[(i + 1) % n][2];
+                    surf[i] = s0 == s1; eh[i] = surf[i] ? s0.Hwnd : IntPtr.Zero; es[i] = surf[i] ? s0.Side : 0;
+                }
+                if (!RegionFree(poly)) continue;
+                var c = new Cand { Poly = poly, Vh = vh, Vs = vs, Surf = surf, Eh = eh, Es = es, Hub = H };
+                c.Kind = hw.Count >= 3 ? "framework across " + hw.Count + " surfaces" : "framework";
+                c.Size = sum / n; c.Score = 1.8f + 0.25f * Math.Min(4, hw.Count);
+                cands.Add(c);
+            }
+        }     // how far the capture spiral reaches from the hub in the web being designed
 
         // ---------------- diagnostics overlay
         void DrawKnow()
@@ -305,11 +398,21 @@ namespace DeskSpider
                 Cv.Line(k.At(k.A) + o, k.At(k.B) + o, kc, nc); Cv.Line(k.At(k.A) + o * 1.5f, k.At(k.B) + o * 1.5f, kc, nc);
             }
             float best = 0; foreach (var n in SiteNotes) best = Math.Max(best, n.Score);
-            foreach (var n in SiteNotes)
+            var shown = new List<SiteNote>(SiteNotes); shown.Sort((x, y) => y.Score.CompareTo(x.Score));
+            if (shown.Count > 8) shown.RemoveRange(8, shown.Count - 8);
+            foreach (var n in SiteNotes) if (n.Chosen && !shown.Contains(n)) shown.Add(n);
+            foreach (var n in shown)
             {
                 float q = best > 0 ? n.Score / best : 0;
                 uint col = n.Chosen ? Canvas.Col(255, 217, 119, 87) : Canvas.Col((int)(70 + 150 * q), (int)(120 - 60 * q), (int)(140 + 90 * q), (int)(140 - 40 * q));
-                for (int i = 0; i < n.Poly.Length; i++) Cv.Line(n.Poly[i], n.Poly[(i + 1) % n.Poly.Length], col, nc);
+                // a candidate as the spider would see it: a place to hang from, and the lines it could throw from there
+                for (int i = 0; i < n.Poly.Length; i++)
+                {
+                    V2 a = n.Hub, b = n.Poly[i]; int steps = Math.Max(2, (int)(V2.Dist(a, b) / 6));
+                    for (int k = 0; k < steps; k += 2) Cv.Line(V2.Lerp(a, b, k / (float)steps), V2.Lerp(a, b, (k + 1) / (float)steps), col, nc);   // dotted
+                    Cv.Line(b + new V2(-2, 0), b + new V2(2, 0), col, nc); Cv.Line(b + new V2(0, -2), b + new V2(0, 2), col, nc);
+                }
+                if (n.Chosen) for (int i = 0; i < n.Poly.Length; i++) Cv.Line(n.Poly[i], n.Poly[(i + 1) % n.Poly.Length], col, nc);
             }
             // learned window stability, at each window's top left
             uint ink = Canvas.Col(230, 255, 210, 160);
@@ -329,14 +432,14 @@ namespace DeskSpider
         // ---------------- saved with the spider
         void SurveySave(Dictionary<string, object> d)
         {
-            d["silk"] = Math.Round(Silk);
+            d["silk"] = Math.Round(Silk); d["aspire"] = Math.Round(Aspire, 3);
             var ws = new Dictionary<string, object>();
             foreach (var kv in winStats) if (kv.Value.Obs > 0.02f) ws[kv.Key] = new object[] { Math.Round(kv.Value.Obs, 3), Math.Round(kv.Value.Moves, 1), Math.Round(kv.Value.Gone, 1) };
             d["windows"] = ws;
         }
         void SurveyLoad(Dictionary<string, object> d)
         {
-            Silk = (float)J.D(d, "silk", -1);
+            Silk = (float)J.D(d, "silk", -1); Aspire = (float)J.D(d, "aspire", 1);
             object o; if (d.TryGetValue("windows", out o) && o is Dictionary<string, object>)
                 foreach (var kv in (Dictionary<string, object>)o)
                 {

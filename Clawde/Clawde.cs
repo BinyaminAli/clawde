@@ -411,6 +411,9 @@ namespace DeskSpider
 
         public float H0 { get { return (G != null && G.IsHouse ? 6 : 10) * S; } }     // a house spider is slung low between high knees
         float dashT, dashOn = 1;
+        // the pace: spiders don't glide at a set speed - they go in bouts, quick off the mark, a stride or two to stop,
+        // and pause now and then mid-walk to feel and look before going on. How much depends on what they're about.
+        public float Intent, CurSp; float curSp, boutT, boutMul = 1; bool boutOn = true;
         // logic sees the facing flip at once; drawing turns the body round through depth over a fifth of a second
         public V2 F { get { return drawing ? FD : U.Right() * Facing; } }
         V2 FD { get { float f = faceS >= 0 ? Math.Max(0.22f, faceS) : Math.Min(-0.22f, faceS); return U.Right() * f; } }
@@ -464,7 +467,12 @@ namespace DeskSpider
                 if (r != null && r.Count == 1) Rest = r[0];
                 Route = null; RouteDone = true; RouteFailed = r == null; return;
             }
-            Route = r; RI = 0; RS = 0; RouteDone = false; RouteFailed = false; Speed = speed * S * G.Vigor * G.SpeciesPace; Air = air;
+            // what's asked for is an intent - a careful step (~40), an amble (~70), an errand (~100), a rush (150+) - and the
+            // gap between them is widened so they look different: ambles slower, rushes much faster
+            Intent = speed;
+            float sp = speed <= 0 ? 0 : 80 * (float)Math.Pow(speed / 80f, 1.35f);
+            Route = r; RI = 0; RS = 0; RouteDone = false; RouteFailed = false; Speed = sp * S * G.Vigor * G.SpeciesPace; Air = air;
+            if (curSp < 1) { boutOn = true; boutT = M.R(0.6f, 2.5f); }
         }
 
         void TrackWp(Waypoint w, bool moveBody)
@@ -553,8 +561,28 @@ namespace DeskSpider
                 }
                 else dashOn = 1;
                 float burst = darter ? dashOn * (G.IsJumper ? 2.5f : 1.9f) : 1;
-                float adv = Speed * burst; if (!Air && adv > MaxGait) adv = MaxGait;   // no faster than its legs can step
-                if (PauseT > 0) PauseT -= dt; else RS += adv * dt;   // PauseT: stopped dead mid-stride
+                float want = Speed * burst; if (!Air && want > MaxGait) want = MaxGait;   // no faster than its legs can step
+                if (!darter && !Air)
+                {
+                    // bouts: an amble stops every few strides to feel and look; an errand now and then; a rush never
+                    boutT -= dt;
+                    if (boutT <= 0)
+                    {
+                        float pauseP = Intent < 55 ? 0.85f : Intent < 95 ? 0.55f : Intent < 140 ? 0.2f : 0;
+                        if (boutOn && M.Chance(pauseP)) { boutOn = false; boutT = M.R(0.15f, Intent < 55 ? 1.1f : 0.6f); }
+                        else { boutOn = true; boutT = Intent < 55 ? M.R(0.5f, 1.8f) : Intent < 140 ? M.R(1f, 3.5f) : 9; boutMul = M.R(0.8f, 1.2f); }
+                    }
+                    if (!boutOn) want = 0; else want *= boutMul;
+                }
+                // ease in to a stop over the last body length or so
+                float rem = V2.Dist(Pos, Route[Route.Count - 1].Pos()), stopD = 22 * S;
+                if (rem < stopD) want *= Math.Max(0.3f, rem / stopD);
+                if (PauseT > 0) { PauseT -= dt; want = 0; }
+                // quick to start, quicker to stop
+                float acc = (want > curSp ? 900 : 2400) * S * dt;
+                curSp = want > curSp ? Math.Min(want, curSp + acc) : Math.Max(want, curSp - acc);
+                CurSp = curSp;
+                RS += curSp * dt;   // PauseT: stopped dead mid-stride
                 while (RS >= len)
                 {
                     RS -= len; RI++;
@@ -572,7 +600,7 @@ namespace DeskSpider
                     Tangent = pb - pa; moving = true;
                     WebWeight(a, b, t, dt);
                 }
-                else { tp = Rest.Pos(); n = Rest.N; h = Rest.H; }
+                else { tp = Rest.Pos(); n = Rest.N; h = Rest.H; curSp = 0; }
             }
             else
             {
@@ -1345,7 +1373,7 @@ namespace DeskSpider
         // ---- the watchdog. Behaviour is only as good as its worst dead end, and dead ends only show over hours, so it
         // keeps a status line in the log every minute, notices when the spider has sat in one state without moving
         // for minutes on end, says what was holding it, and shakes it out of it.
-        V2 wPos; string wState; float wT, wWaitT, statusT = 30, noWebT; int wLogged; bool desperateLogged;
+        V2 wPos, wWaitP; string wState; float wT, wWaitT, statusT = 30, noWebT; int wLogged; bool desperateLogged;
         void Watch(float dt)
         {
             statusT -= dt;
@@ -1358,6 +1386,7 @@ namespace DeskSpider
             }
             // the brain waits for the body to be walking with its route done: if it never is, it waits for ever
             if (waiting) wWaitT += dt; else wWaitT = 0;
+            if (V2.Dist(sp.Pos, wWaitP) > 20) { wWaitP = sp.Pos; wWaitT = 0; }      // still getting somewhere: not stuck
             if (MyWeb == null && BuildingWeb == null) noWebT += dt; else { noWebT = 0; desperateLogged = false; }
             if (waiting && sp.Mode == SMode.Fall && wWaitT > 15 && !sp.ClimbBack) { sp.ClimbBack = true; M.Log("STALL: left hanging on a line; climbing back up"); }
             if (waiting && sp.Mode == SMode.Walk && !sp.RouteDone && wWaitT > 30) { sp.SetRoute(null, 0, false); M.Log("STALL: stuck on a route it can't finish; dropping it"); }
@@ -2041,6 +2070,54 @@ namespace DeskSpider
                 PFly buzz = null; float bd = 150;
                 foreach (var pf in g.SeenFlies.Values) if (pf.State == "free" && g.Time - pf.T < 0.6f && V2.Dist(pf.Pos, sp.Pos) < bd) { bd = V2.Dist(pf.Pos, sp.Pos); buzz = pf; }
                 if (buzz != null) { sp.HasFocus = true; sp.Focus = buzz.Pos; } else sp.HasFocus = false;   // feels the wingbeats, turns its forelegs that way
+                // a fly buzzing close past the web: now and then she doesn't just turn - she darts a little way out
+                // toward it and waits there, forelegs up, ready
+                if (buzz != null && bd < 120 && g.Time > poiseCd && g.Energy < 95 && M.Chance(g.Dt * 0.6f))
+                {
+                    poiseCd = g.Time + M.R(8, 20);
+                    Node tn = null; float tb = float.MaxValue, lim = Math.Min(90 * sp.S, w.Extent() * 0.6f);
+                    foreach (var n in w.Nodes) if (n.Active && V2.Dist(n.P, w.Hub.P) < lim) { float dd = V2.Dist(n.P, buzz.Pos); if (dd < tb) { tb = dd; tn = n; } }
+                    if (tn != null && V2.Dist(tn.P, sp.Pos) > 15)
+                    {
+                        State = "poised"; sp.HasUp = false; int bid = buzz.Id;
+                        yield return GoNode(tn, 190);
+                        if (sp.Interrupted) yield break;
+                        float pt = 0, pd = M.R(1.5f, 4f);
+                        while (pt < pd && g.CaughtOn(w) == null)
+                        {
+                            if (sp.Interrupted) { sp.Display = false; yield break; }
+                            PFly b2; if (g.SeenFlies.TryGetValue(bid, out b2)) { sp.HasFocus = true; sp.Focus = b2.Pos; }
+                            sp.Display = pt < 0.8f; pt += g.Dt; yield return null;
+                        }
+                        sp.Display = false;
+                        if (g.CaughtOn(w) == null) { yield return GoNode(station, 55); if (!goOk) yield break; }
+                        State = "hub"; continue;
+                    }
+                }
+                // a gust, or something brushing the silk, sets it trembling: she rushes out to the spot, feels about,
+                // finds nothing, and goes back
+                if (g.Time > alarmCd && sp.Mode == SMode.Walk && M.Chance(g.Dt * (Math.Abs(g.Wind) > 35 ? 0.05f : 0.01f)))
+                {
+                    alarmCd = g.Time + M.R(40, 120);
+                    Node an = null; float ext = w.Extent();
+                    for (int k = 0; k < 10 && an == null; k++) { var n = w.Nodes[M.Rng.Next(w.Nodes.Count)]; float dh = V2.Dist(n.P, w.Hub.P); if (n.Active && dh > ext * 0.35f && dh < ext * 0.8f) an = n; }
+                    if (an != null)
+                    {
+                        State = "alarm"; sp.HasUp = false; M.Log("felt something on the web; rushing out to check");
+                        yield return GoNode(an, 220);
+                        if (sp.Interrupted) yield break;
+                        float pt = 0; int sg = 1;
+                        while (pt < M.R(0.5f, 1f)) { if (sp.Interrupted) yield break; sg = -sg; g.FlexWeb(w, sp.U, sg * 0.4f); sp.Wiggle = true; pt += g.Dt; yield return null; }
+                        sp.Wiggle = false;
+                        if (g.CaughtOn(w) == null)
+                        {
+                            g.Think(M.Chance(0.5f) ? "...nothing" : "just the wind", 1.8f);
+                            yield return Wait(M.R(0.5f, 1.5f));
+                            yield return GoNode(station, 75); if (!goOk) yield break;
+                        }
+                        State = "hub"; continue;
+                    }
+                }
                 if (fidgetT <= 0)
                 {
                     fidgetT = M.R(2, 5);
@@ -2111,7 +2188,7 @@ namespace DeskSpider
             }
         }
 
-        Web homeFor; float repairT, drinkCd, fidgetT = 3, seenDisplacedT = -999; int hubFacing = 1; public float HandledBreakT; HashSet<int> ignoredLog = new HashSet<int>();
+        Web homeFor; float repairT, drinkCd, poiseCd = 10, alarmCd = 30, fidgetT = 3, seenDisplacedT = -999; int hubFacing = 1; public float HandledBreakT; HashSet<int> ignoredLog = new HashSet<int>();
 
         // A broken strand is re-laid only between points that are still where they belong; a node that fell away
         // entirely is re-laid at its old spot. Dangling remnants are eaten first (CleanLoose), never tied back in.

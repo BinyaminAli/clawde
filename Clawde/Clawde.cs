@@ -374,7 +374,7 @@ namespace DeskSpider
     class Leg
     {
         public int Pair; public bool Near; public float L1, L2, L3, HipF, RestF;
-        public V2 Foot, From, Hip, Knee, Ankle, Tip; public bool Planted, Stepping; public float T, Twitch;
+        public V2 Foot, From, Hip, Knee, Ankle, Tip; public bool Planted, Stepping; public float T, Twitch, Dur = 0.1f, Ph;
         public Att At, Tgt; public bool Lost;
     }
     class Waypoint
@@ -415,6 +415,7 @@ namespace DeskSpider
         public V2 F { get { return drawing ? FD : U.Right() * Facing; } }
         V2 FD { get { float f = faceS >= 0 ? Math.Max(0.22f, faceS) : Math.Min(-0.22f, faceS); return U.Right() * f; } }
         float faceS = 1, bob, abdSwing; bool drawing; V2 lastVel;
+        float gaitPh, spdS, settleCd;          // the walking rhythm: a phase that runs with ground speed, and the body's smoothed speed
         public V2 Spin { get { return Pos - F * (19 * S); } }
         public V2 AbdC { get { return drawing ? Pos - F.Rot(abdSwing) * (10 * S) : Pos - F * (10 * S); } }
 
@@ -437,7 +438,11 @@ namespace DeskSpider
                 Legs[i] = l;
             }
             if (Rest != null && Rest.Nd == null && Rest.Sp == null) Rest.H = H0;
+            // the fastest its legs can carry it: about nine strides a second, each three-quarters of a leg's reach
+            float mr = 0; foreach (var l in Legs) mr += l.L1 + l.L2 + l.L3 * 0.85f;
+            MaxGait = 9 * 0.75f * mr / 8;
         }
+        public float MaxGait = 300;
 
         static int Group(int i) { return ((i % 4) + (i < 4 ? 0 : 1)) % 2; }
 
@@ -547,8 +552,9 @@ namespace DeskSpider
                     else if (dashT <= 0) { if (dashOn > 0) { dashOn = 0; dashT = M.R(0.25f, 0.9f); } else { dashOn = 1; dashT = M.R(0.5f, 1.3f); } }
                 }
                 else dashOn = 1;
-                float burst = darter ? dashOn * (G.IsJumper ? 3.2f : 1.9f) : 1;
-                if (PauseT > 0) PauseT -= dt; else RS += Speed * dt * burst;   // PauseT: stopped dead mid-stride
+                float burst = darter ? dashOn * (G.IsJumper ? 2.5f : 1.9f) : 1;
+                float adv = Speed * burst; if (!Air && adv > MaxGait) adv = MaxGait;   // no faster than its legs can step
+                if (PauseT > 0) PauseT -= dt; else RS += adv * dt;   // PauseT: stopped dead mid-stride
                 while (RS >= len)
                 {
                     RS -= len; RI++;
@@ -678,7 +684,7 @@ namespace DeskSpider
             if (Rope)
             {
                 V2 dir = (Pos - AnchorPos()).Norm();
-                if (dir.Len2 > 0.5f) { V2 v = dir * Facing; RotateU(new V2(v.Y, -v.X), dt * 6); }
+                if (dir.Len2 > 0.5f) { V2 v = dir * (RopeMode == 2 && !Limp ? -Facing : Facing); RotateU(new V2(v.Y, -v.X), dt * 6); }   // head down letting out line, head up climbing it
             }
             else RotateU(new V2(0, -1), dt * 3);
         }
@@ -712,7 +718,7 @@ namespace DeskSpider
                     case 0:
                         settle += Vel.Len < 35 * S ? dt : -dt * 0.5f;
                         if (Limp) settle = 0;
-                        if (settle > 0.7f) { RopeMode = ClimbBack ? 2 : (ForceDescend || M.Chance(0.6f) ? 1 : 2); settle = 0; }
+                        if (settle > 0.7f && !HoldLine) { RopeMode = ClimbBack ? 2 : (ForceDescend || M.Chance(0.6f) ? 1 : 2); settle = 0; }
                         break;
                     case 3:
                         if (L > RopeLen) { payoutExtra -= L - RopeLen; RopeLen = L; }
@@ -757,7 +763,7 @@ namespace DeskSpider
 
         void Land(Seg s, V2 q)
         {
-            Mode = SMode.Walk; Vel *= 0.3f; ForceDescend = false;
+            Mode = SMode.Walk; Vel *= 0.3f; ForceDescend = false; HoldLine = false;
             var wp = new Waypoint(); wp.P = q; wp.N = s.N; wp.H = H0; wp.Hwnd = s.Hwnd; wp.Side = s.Side; wp.Stamp = G.FrameNo;
             if (Rope && RopeLen > 25 * S) G.MakeDragline(this, q, s);
             Rope = false;
@@ -780,7 +786,7 @@ namespace DeskSpider
 
         void Reattach()
         {
-            Mode = SMode.Walk; Rope = false; Route = null; RouteDone = true; RouteDrop = false;
+            Mode = SMode.Walk; Rope = false; Route = null; RouteDone = true; RouteDrop = false; HoldLine = false;
             if (RopeNode != null) Rest = Waypoint.OnNode(RopeNode);
             else { var w = new Waypoint(); w.P = RopeP; w.N = World.SideN(RopeSide); w.H = H0; w.Hwnd = RopeH; w.Side = RopeSide; w.Stamp = G.FrameNo; Rest = w; }
             unsupported = 0;
@@ -824,17 +830,35 @@ namespace DeskSpider
                 liftS = M.Lerp(liftS, up * (jump ? 3.5f : 1.5f) * S, Math.Min(1, dt * rate));
             }
             V2 bU = U.Rot(pitchS), bF = bU.Right() * Facing;
+            // The gait. Legs swing in two alternating sets of four (L1 R2 L3 R4 / R1 L2 R3 L4), each set rippling from the
+            // back legs forward, on a rhythm that runs with ground speed: each stride is a set distance, so a quicker
+            // spider steps faster - up to a limit, past which it lengthens its stride instead. Feet are put down half a
+            // stride ahead of where they'd rest, so the body passes over them; once it stops, the feet are tidied under
+            // it one at a time.
+            bool isHouse = G != null && G.IsHouse, isCellar = G != null && G.IsCellar, isJumper = G != null && G.IsJumper;
+            V2 vt = Vel - U * V2.Dot(Vel, U); float vspd = vt.Len;
+            spdS = M.Lerp(spdS, Mode == SMode.Walk ? vspd : 0, Math.Min(1, dt * 12));
+            float stride = (isHouse ? 22 : isCellar ? 30 : isJumper ? 10 : 15) * S, maxHz = isHouse || isJumper ? 8 : isCellar ? 3.2f : 5.5f;
+            stride = Math.Max(stride, spdS / maxHz);
+            bool walking = canStep && spdS > 4 * S;
+            float freq = walking ? spdS / stride : 0;
+            gaitPh += freq * dt;
+            float swingT = walking ? M.Clamp(0.42f / Math.Max(freq, 0.01f), 0.045f, 0.16f) : (isJumper || isHouse ? 0.06f : 0.09f);
+            V2 leadDir = walking && vspd > 0.01f ? vt / vspd : new V2(0, 0);
+            settleCd -= dt;
+            bool hanging = Mode == SMode.Fall && Rope && !Limp && !Balloon, climbing = hanging && RopeMode == 2;
             for (int i = 0; i < 8; i++)
             {
                 Leg L = Legs[i]; int side = L.Near ? -1 : 1;
+                if (Mode == SMode.Fall && (L.Planted || L.Stepping)) { L.Planted = false; L.Stepping = false; }   // off its feet: nothing holds them to the surface it left
                 if (L.Lost) { L.Planted = false; L.Stepping = false; L.Hip = Pos + F * L.HipF; L.Knee = L.Ankle = L.Tip = L.Foot = L.Hip + F * (2 * S) - U * (2 * S); continue; }
                 L.Hip = Pos + BobOff + bU * liftS + bF * L.HipF + bU * ((L.Near ? 0.5f : 1.5f) * S);
                 bool house = G != null && G.IsHouse;
                 float fx = L.RestF + (L.Near ? 0 : (house ? 6 : 3) * S);
                 float uy = M.Lerp(-CurH, side * (house ? 24 : 15) * S, webMix);
                 fx *= M.Lerp(1, 0.9f, webMix);
-                V2 T = Pos + F * fx + U * uy + Vel * 0.06f;
                 float reach = L.L1 + L.L2 + L.L3 * 0.85f;
+                V2 T = Pos + F * fx + U * uy + leadDir * Math.Min(stride * 0.5f, reach * 0.4f);
 
                 if (L.Planted) { if (!L.At.Valid()) L.Planted = false; else L.Foot = L.At.Pos(); }
                 if (L.Stepping)
@@ -842,9 +866,10 @@ namespace DeskSpider
                     if (!L.Tgt.Valid()) L.Stepping = false;
                     else
                     {
-                        L.T += dt / (G != null ? G.StepTime : 0.11f);
+                        L.T += dt / Math.Max(0.03f, L.Dur);
                         V2 to = L.Tgt.Pos(); float e = M.Smooth(L.T);
-                        L.Foot = V2.Lerp(L.From, to, e) + U * ((float)Math.Sin(Math.PI * Math.Min(1, L.T)) * 5 * S);
+                        float lift = Math.Min(6 * S, 1.2f * S + 0.35f * V2.Dist(L.From, to));          // a short shuffle barely lifts; a long stride arcs high
+                        L.Foot = V2.Lerp(L.From, to, e) + U * ((float)Math.Sin(Math.PI * Math.Min(1, L.T)) * lift);
                         if (L.T >= 1) { L.Stepping = false; L.Planted = true; L.At = L.Tgt; L.Foot = to; }
                     }
                 }
@@ -874,22 +899,49 @@ namespace DeskSpider
                 {
                     float dFoot = L.Planted ? V2.Dist(L.Foot, T) : 999;
                     float dHip = V2.Dist(L.Foot, L.Hip);
-                    bool need = !L.Planted || dFoot > (G != null && G.IsHouse ? 24 : 14) * S || dHip > reach * 0.97f;
-                    bool urgent = L.Planted && dHip > reach;
-                    int g = Group(i);
-                    bool otherBusy = g == 0 ? g1 : g0;
-                    if (need && stepping < 4 && (!otherBusy || urgent || !L.Planted))
+                    bool urgent = !L.Planted || dHip > reach * 0.97f;
+                    float ph = gaitPh + (Group(i) == 0 ? 0 : 0.5f) - L.Pair * 0.07f; ph -= (float)Math.Floor(ph);
+                    bool turn = ph < L.Ph;                                       // its moment in the rhythm has come round
+                    L.Ph = ph;
+                    bool go = walking ? turn && dFoot > 2 * S
+                                      : dFoot > (isHouse || isCellar ? 7 : 4) * S && stepping == 0 && settleCd <= 0;   // stopped: tidy the feet in, one by one
+                    if ((go || urgent) && (stepping < 4 || dHip > reach * 1.15f))
                     {
                         Att a;
                         if (G.FindSupport(T, L.Hip, reach, Pos, out a))
                         {
                             L.Stepping = true; L.T = 0; L.From = L.Foot; L.Tgt = a; a.Stamp = G.FrameNo; L.Planted = false;
-                            stepping++; if (g == 0) g0 = true; else g1 = true;
+                            L.Dur = walking ? swingT : (urgent ? 0.07f : swingT);
+                            if (!walking) settleCd = swingT * 0.8f;
+                            stepping++;
                         }
-                        else if (urgent) L.Planted = false;
+                        else if (dHip > reach) L.Planted = false;
                     }
                 }
-                if (!L.Planted && !L.Stepping && !focusLeg && !(L.Twitch > 0 && Mode == SMode.Walk))
+                if (hanging && !L.Lost)
+                {
+                    // on a line: legs held out round the body, the front ones reaching ahead (down, as it lets itself
+                    // down) and one hind leg on the thread; climbing back, it turns head-up and hauls itself up the line
+                    // with its front legs, hand over hand, a hind leg guiding the slack
+                    V2 up = (AnchorPos() - Pos); up = up.Len > 0.01f ? up.Norm() : new V2(0, -1);
+                    V2 ft;
+                    if (climbing && L.Pair <= 1)
+                    {
+                        float c = time * 2.6f + (L.Pair + (L.Near ? 0 : 1)) * 0.5f; c -= (float)Math.Floor(c);
+                        float k = c < 0.3f ? c / 0.3f : 1 - (c - 0.3f) / 0.7f;   // a quick reach up the line, then a slow haul
+                        ft = Pos + up * ((5 + 11 * k) * S) + U * (side * (1 - k) * 2 * S);
+                    }
+                    else if (L.Pair == 3 && L.Near) ft = Spin + (climbing ? -up : up) * (5 * S);
+                    else
+                    {
+                        float[] fw = { 0.85f, 0.35f, -0.2f, -0.65f }, ou = { 0.45f, 0.85f, 0.9f, 0.6f };
+                        V2 dir = (F * fw[L.Pair] + U * (side * ou[L.Pair])).Norm();
+                        ft = L.Hip + dir * (reach * (0.72f + 0.05f * (float)Math.Sin(time * 1.7f + i * 1.3f)));
+                    }
+                    V2 hd2 = ft - L.Hip; if (hd2.Len > reach) ft = L.Hip + hd2.Norm() * reach;
+                    L.Foot = V2.Lerp(L.Foot, ft, Math.Min(1, dt * (climbing ? 16 : 7)));
+                }
+                else if (!L.Planted && !L.Stepping && !focusLeg && !(L.Twitch > 0 && Mode == SMode.Walk))
                 {
                     float flail = Limp ? 0.03f : Balloon ? 0.05f : Mode == SMode.Grab ? 1f : (Mode == SMode.Fall ? 0.5f : 0.15f);
                     V2 dT = L.Hip + (T - L.Hip) * (Mode == SMode.Walk ? 0.75f : 0.6f);
@@ -934,19 +986,50 @@ namespace DeskSpider
         {
             V2 F = this.F;
             float webMix = M.Clamp(1 - CurH / H0, 0, 1);
-            if (Rope) c.Line(AnchorPos(), Spin, silk, silkHalo);
+            if (Rope) c.Line(AnchorPos(), Mode == SMode.Fall && RopeMode == 2 && !Limp ? Pos + F * (7 * S) : Spin, silk, silkHalo);   // climbing: the line runs to its front legs
             if (LayFrom != null) c.Line(LayFrom.P, Spin, silk, silkHalo);
-            for (int pass = 0; pass < 2; pass++)
-                for (int i = 0; i < 8; i++)
+            // the far legs behind the body, the near ones in front of it; the body itself is solid, so it reads as a body
+            // and not a tangle of lines
+            bodyFill = Shade(col, 0.32f, 235);
+            DrawLegs(c, false, col, dim, halo, webMix);
+            DrawBody(c, col, dim, halo, silk, silkHalo, webMix);
+            DrawLegs(c, true, col, dim, halo, webMix);
+        }
+        uint bodyFill;
+        static uint Shade(uint c, float k, int a)
+        {
+            float ca = Math.Max(1, c >> 24);
+            int r = (int)(((c >> 16) & 255) * 255 / ca * k), g = (int)(((c >> 8) & 255) * 255 / ca * k), b = (int)((c & 255) * 255 / ca * k);
+            return Canvas.Col(a, Math.Min(255, r), Math.Min(255, g), Math.Min(255, b));
+        }
+        void Blob(Canvas c, V2 ctr, V2 ax, V2 ay, float rx, float ry, int n, uint col, uint halo)
+        {
+            c.FillEllipse(ctr, ax, ay, rx, ry, bodyFill);
+            c.Ellipse(ctr, ax, ay, rx, ry, n, col, halo);
+        }
+        void DrawLegs(Canvas c, bool near, uint col, uint dim, uint halo, float webMix)
+        {
+            V2 F = this.F;
+            for (int i = 0; i < 8; i++)
+            {
+                Leg L = Legs[i];
+                if (L.Near != near) continue;
+                if (L.Lost) { c.Line(L.Hip, L.Hip + F * (2 * S) - U * (2 * S), lc0(L, col, dim, webMix), halo); continue; }
+                uint lc = (L.Near || webMix > 0.5f) ? col : dim;
+                c.Line(L.Hip, L.Knee, lc, halo);
+                c.Line(L.Knee, L.Ankle, lc, halo);
+                c.Line(L.Ankle, L.Tip, lc, halo);
+                if (G != null && G.IsJumper && L.Pair == 0)
                 {
-                    Leg L = Legs[i];
-                    if ((pass == 0) != !L.Near) continue;
-                    if (L.Lost) { c.Line(L.Hip, L.Hip + F * (2 * S) - U * (2 * S), lc0(L, col, dim, webMix), halo); continue; }
-                    uint lc = (L.Near || webMix > 0.5f) ? col : dim;
-                    c.Line(L.Hip, L.Knee, lc, halo);
-                    c.Line(L.Knee, L.Ankle, lc, halo);
-                    c.Line(L.Ankle, L.Tip, lc, halo);
+                    // a jumper's front legs are thick and dark-banded: draw them doubled
+                    V2 o1 = (L.Knee - L.Hip).Norm().Right(), o2 = (L.Ankle - L.Knee).Norm().Right();
+                    c.Line(L.Hip + o1, L.Knee + o1, lc, 0); c.Line(L.Knee + o2, L.Ankle + o2, lc, 0);
                 }
+            }
+        }
+        void DrawBody(Canvas c, uint col, uint dim, uint halo, uint silk, uint silkHalo, float webMix)
+        {
+            V2 F = this.F;
             float s = S;
             if (G != null && G.IsJumper) { DrawJumperBody(c, col, dim, halo); return; }
             if (G != null && G.IsHouse)
@@ -964,11 +1047,11 @@ namespace DeskSpider
                     }
                 }
                 V2 hd = Pos + F * (4 * s);
-                c.Ellipse(hd, F, U, 6 * s, 4.4f * s, 14, col, halo);
+                Blob(c, hd, F, U, 6 * s, 4.4f * s, 14, col, halo);
                 c.Line(hd + F * (4 * s) + U * (1.6f * s), hd - F * (4.5f * s) + U * (1.8f * s), dk, 0);
                 c.Line(hd + F * (4 * s) - U * (1.6f * s), hd - F * (4.5f * s) - U * (1.8f * s), dk, 0);
                 V2 hb = Pos - F * (11 * s);
-                c.Ellipse(hb, F, U, 10 * s, 5.8f * s, 18, col, halo);
+                Blob(c, hb, F, U, 10 * s, 5.8f * s, 18, col, halo);
                 c.Line(hb + F * (7 * s), hb - F * (8 * s), dk, 0);
                 for (int k = 0; k < 4; k++) { V2 q = hb + F * ((4 - k * 3.2f) * s); c.Line(q - F * (1.5f * s) + U * (3 * s), q, dk, 0); c.Line(q - F * (1.5f * s) - U * (3 * s), q, dk, 0); }
                 c.Line(hd + F * (6 * s) + U * (0.8f * s), hd + F * (9 * s) + U * (1.8f * s), col, halo);       // palps
@@ -981,16 +1064,16 @@ namespace DeskSpider
                 // daddy long-legs: a tiny round head, a slim cylindrical abdomen, pale knees on the long thin legs
                 uint knee = Canvas.Col(230, 250, 244, 228), dk = Canvas.Col(200, 110, 90, 70);
                 foreach (var L in Legs) if (!L.Lost) { c.Dot(L.Knee, knee, 0); c.Dot(L.Ankle, knee, 0); }
-                c.Ellipse(Pos + F * (2.5f * s), F, U, 3.2f * s, 3 * s, 12, col, halo);
+                Blob(c, Pos + F * (2.5f * s), F, U, 3.2f * s, 3 * s, 12, col, halo);
                 c.Dot(Pos + F * (2.5f * s), dk, 0);
                 V2 hb = Pos - F * (8 * s);
-                c.Ellipse(hb, F, U, 7.5f * s, 2.8f * s, 14, col, halo);
+                Blob(c, hb, F, U, 7.5f * s, 2.8f * s, 14, col, halo);
                 c.Line(hb + F * (4 * s), hb - F * (4 * s), dk, 0);
                 c.Line(Spin, Spin + F * (1 * s), col, halo);
                 return;
             }
-            c.Ellipse(Pos + F * (4 * s), F, U, 5 * s, 4 * s, 12, col, halo);
-            c.Ellipse(AbdC, F, U, 9.5f * s, 7 * s, 18, col, halo);
+            Blob(c, AbdC, F, U, 9.5f * s, 7 * s, 18, col, halo);
+            Blob(c, Pos + F * (4 * s), F, U, 5 * s, 4 * s, 12, col, halo);
             // dorsal pattern
             V2 ab = AbdC;
             c.Line(ab + F * (5 * s), ab - F * (6 * s), dim, 0);
@@ -1027,8 +1110,8 @@ namespace DeskSpider
             float wag = (float)Math.Sin(time * 30) * shimS;
             V2 abd = Pos + (AbdC + F * (3 * s) - Pos).Rot(wag * 0.32f) + U * (Math.Abs(wag) * 1.2f * s);
             V2 aF = F.Rot(wag * 0.32f), aU = U.Rot(wag * 0.32f);
-            c.Ellipse(head, hF, hU, 6 * s, 5.2f * s, 14, col, halo);
-            c.Ellipse(abd, aF, aU, 6.5f * s, 5 * s, 14, col, halo);
+            Blob(c, abd, aF, aU, 6.5f * s, 5 * s, 14, col, halo);
+            Blob(c, head, hF, hU, 6 * s, 5.2f * s, 14, col, halo);
             // pale chevrons on the abdomen
             V2 ab0 = abd - aF * (2 * s);
             c.Line(ab0 + aU * (2.5f * s), ab0 + aF * (2 * s), Canvas.Col(200, 240, 240, 240), 0);
@@ -1249,7 +1332,7 @@ namespace DeskSpider
         void Cleanup()
         {
             if (BuildingWeb != null) Abort(BuildingWeb);
-            LetGoAll(); sp.Pondering = false; sp.LayFrom = null; sp.HasUp = false; sp.HasFocus = false; sp.HasLook = false; sp.Tilt = 0; sp.Shimmy = 0; sp.Wiggle = false; sp.Limp = false; sp.Air = false; sp.Display = false; sp.Frozen = false; sp.ClimbBack = false; g.Trespassing = null;
+            LetGoAll(); sp.Pondering = false; sp.LayFrom = null; sp.HasUp = false; sp.HasFocus = false; sp.HasLook = false; sp.Tilt = 0; sp.Shimmy = 0; sp.Wiggle = false; sp.Limp = false; sp.Air = false; sp.Display = false; sp.Frozen = false; sp.ClimbBack = false; sp.HoldLine = false; g.Trespassing = null;
             g.CastA = null; Prio = 0; Mood = "calm";
             foreach (var f in g.Flies)
             {
@@ -1375,6 +1458,7 @@ namespace DeskSpider
         IEnumerator Life()
         {
             yield return Wait(M.R(0.6f, 1.6f));
+            if (g.AnimDemo) { yield return AnimDemo(); yield break; }
             if (g.IsJumper) { yield return JumperLife(); yield break; }
             int wanders = 0;
             while (true)
@@ -2289,7 +2373,8 @@ namespace DeskSpider
                 Sp = new Spider(this, Scale, ArgAt); Sp.Mode = SMode.Fall; Sp.Rope = false;
             }
             Br = new Brain(this, Sp);
-            if (Debug) { Br.ForceBuild = !File.Exists(Path.Combine(Plat.DataDir, "survey.flag")); SimSpeed = 3; }   // survey.flag: let it explore and choose by itself
+            if (Debug) { Br.ForceBuild = !File.Exists(Path.Combine(Plat.DataDir, "survey.flag")); SimSpeed = 3; }
+            if (AnimDemo) { Br.ForceBuild = false; SimSpeed = 1; AnimDemoOn = true; }   // survey.flag: let it explore and choose by itself
 #if MAC
             NetStart();
 #else
@@ -2568,6 +2653,7 @@ namespace DeskSpider
             Sp.UpdateShed(dt); UpdateHusks(dt); UpdateGrowth(dt); UpdateBrood(dt); UpdateMale(dt); UpdateWeatherMood(dt); UpdateDrips(dt); UpdateDrives(dt); UpdatePlaces(dt); UpdateReactions(dt); UpdateAnts(dt); UpdateGlance(dt); UpdateSurvey(dt); UpdateSilk(dt); UpdateSag(dt); UpdatePersist(dt);
             Br.Update(dt);
             NetUpdate(dt);
+            if (AnimDemoOn) { try { File.WriteAllText(Path.Combine(Plat.DataDir, "anim_pos.txt"), (int)Sp.Pos.X + " " + (int)Sp.Pos.Y); } catch { } }
 #if !MAC
             if (Debug && FrameNo % 30 == 15 && !IsChild)
             {
@@ -2605,6 +2691,9 @@ namespace DeskSpider
                 dbgFrames = FrameNo; dbgU = dbgR = 0;
             }
         }
+        // debug: anim.flag (with debug.flag) puts the spider through its paces at normal speed - walk, stop, look, drop on a line, climb back - for checking animation
+        public bool AnimDemoOn;
+        public bool AnimDemo { get { return Debug && File.Exists(Path.Combine(Plat.DataDir, "anim.flag")); } }
         float dbgT; public bool Debug = File.Exists(Path.Combine(Plat.DataDir, "debug.flag")) || File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "debug.flag"));
 
         public void RebuildActiveNow() { RebuildActive(); }

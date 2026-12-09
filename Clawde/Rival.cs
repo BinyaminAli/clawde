@@ -1588,7 +1588,7 @@ namespace DeskSpider
 
     partial class Spider
     {
-        public bool Display, Limp, ForceDescend, Frozen; public float LungeT, Flinch, HitFlash; public int LostLegs;
+        public bool Display, Limp, ForceDescend, Frozen, HoldLine; public float LungeT, Flinch, HitFlash; public int LostLegs;
         public List<ShedLeg> Shed = new List<ShedLeg>();
 
         public void ShedLegNow(Leg L)

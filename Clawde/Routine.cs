@@ -46,21 +46,56 @@ namespace DeskSpider
             }
         }
 
+        // debug: anim.flag - the same few moves over and over, for watching how they look
+        IEnumerator AnimDemo()
+        {
+            M.Log("ANIM demo");
+            g.Stage = Game.AdultStage; g.Scale = 1.8f; sp.SetScale(g.BodyScale);
+            while (true)
+            {
+                yield return null;
+                if (sp.Mode != SMode.Walk) continue;
+                var seg = g.NearestSeg(sp.Pos, 40); if (seg == null) { yield return Wait(1); continue; }
+                float a0 = seg.Along(sp.Pos), a1 = M.Clamp(a0 + (a0 < (seg.A + seg.B) / 2 ? 1 : -1) * 260, seg.A + 10, seg.B - 10);
+                State = "walk"; M.Log("ANIM walk"); yield return GoSurf(seg, a1, 75); sp.Interrupted = false;
+                State = "look"; sp.HasLook = true; sp.Look = sp.Pos + new V2(0, 120); yield return Wait(2); sp.HasLook = false;
+                State = "walk"; yield return GoSurf(seg, a0, 140); sp.Interrupted = false;
+                yield return Wait(1.5f);
+                if (!seg.Hz || seg.N.Y < 0.5f)                               // dangling needs open air below: go round to an underside
+                {
+                    Seg us = null; float ud = 700;
+                    foreach (var s2 in g.World.Segs) if (s2.Hz && s2.N.Y > 0.5f && s2.Len > 200 && s2.Hwnd != IntPtr.Zero) { float d2 = V2.Dist(s2.At(M.Clamp(s2.Along(sp.Pos), s2.A, s2.B)), sp.Pos); if (d2 < ud) { ud = d2; us = s2; } }
+                    if (us == null) continue;
+                    M.Log("ANIM to underside"); State = "walk";
+                    yield return GoSurf(us, (us.A + us.B) / 2, 90); sp.Interrupted = false;
+                    if (!goOk) continue;
+                    yield return Wait(1);
+                }
+                M.Log("ANIM dangle"); yield return Dangle(); sp.Interrupted = false;
+                yield return Wait(2);
+            }
+        }
+
         // lets itself down on a dragline from the hub, hangs and turns in the air, then reels itself back up
         IEnumerator Dangle()
         {
             if (sp.Mode != SMode.Walk) yield break;
             State = "dangle";
-            sp.StartFall(true);
-            float t = 0, hang = M.R(5, 12);
+            // a short drop, then lets itself down a bit further, stops, hangs turning on the line, and climbs back
+            sp.ForceDescend = true; sp.StartFall(true);
+            float t = 0, hang = M.R(5, 12), depth = M.R(60, 180) * sp.S;
             g.Track("hanging around", () => State == "dangle" ? t / hang : -1);
             while (t < hang)
             {
-                if (sp.Interrupted) yield break;
-                if (M.Chance(g.Dt * 0.6f)) { var lg = sp.Legs[M.Rng.Next(8)]; if (!lg.Lost) lg.Twitch = M.R(0.3f, 0.7f); }
-                t += g.Dt; yield return null;
+                if (sp.Interrupted || sp.Mode == SMode.Walk) { sp.ForceDescend = false; sp.HoldLine = false; yield break; }
+                if (!sp.HoldLine && sp.Rope && sp.RopeMode == 1 && sp.RopeLen > depth) { sp.HoldLine = true; sp.RopeMode = 0; sp.ForceDescend = false; }
+                if (sp.HoldLine) t += g.Dt;
+                else if ((t -= g.Dt) < -15) break;                         // never got going: don't hang about forever
+                yield return null;
             }
+            sp.ForceDescend = false; sp.HoldLine = false;
             State = "climb"; sp.ClimbBack = true;
+            if (sp.Rope && sp.Mode == SMode.Fall) sp.RopeMode = 2;
             t = 0; while (sp.Mode != SMode.Walk && t < 25) { if (sp.Interrupted) break; t += g.Dt; yield return null; }
             sp.ClimbBack = false;
         }

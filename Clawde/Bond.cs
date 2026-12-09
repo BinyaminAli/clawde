@@ -98,7 +98,7 @@ namespace DeskSpider
     partial class Brain
     {
         float greetCd = 60, typeHabit, stillT, freezeCd, boldCd, stuckT; V2 stuckP;
-        static readonly HashSet<string> easyStates = new HashSet<string> { "hub", "wander", "day-retreat", "groom", "patrol", "pluck" };
+        static readonly HashSet<string> easyStates = new HashSet<string> { "hub", "wander", "day-retreat", "groom", "patrol", "pluck", "rest", "bask" };
 
         // called from Mind (4x a second): the person at the desk
         bool BondMind()
@@ -152,10 +152,11 @@ namespace DeskSpider
             {
                 pounceStill = M.R(3, 6); pounceCd = g.Time + 10;
                 float d = V2.Dist(g.CursorPos, sp.Pos);
-                if (d > 50 && d < 380 && g.NearestSeg(g.CursorPos, 55) != null && M.Chance(0.3f + 0.4f * g.Bold + 0.3f * g.Hunger + 0.2f * g.Curiosity))
+                bool overWeb = WebNodeNear(g.CursorPos, 45) != null;
+                if (d > 50 && d < 380 && (overWeb || g.NearestSeg(g.CursorPos, 90) != null) && M.Chance(0.35f + 0.4f * g.Bold + 0.3f * g.Hunger + 0.2f * g.Curiosity))
                 {
                     Cleanup(); stack.Clear(); waiting = false;
-                    stack.Push(Wrap(PouncePointer(), 1, "play"));
+                    stack.Push(Wrap(overWeb ? PouncePointerWeb() : PouncePointer(), 1, "play"));
                     return true;
                 }
             }
@@ -178,7 +179,7 @@ namespace DeskSpider
         IEnumerator PouncePointer()
         {
             V2 c0 = g.CursorPos;
-            var seg = g.NearestSeg(c0, 55); if (seg == null) yield break;
+            var seg = g.NearestSeg(c0, 90); if (seg == null) yield break;
             Func<bool> moved = () => V2.Dist(g.CursorPos, c0) > 8 || g.CursorVel.Len > 40 || g.MouseBusy;
             float at = M.Clamp(seg.Along(c0), seg.A + 4, seg.B - 4);
             State = "stalk"; M.Log("the pointer has been still a while: stalking it like a resting fly");
@@ -236,6 +237,67 @@ namespace DeskSpider
             else { M.Log("loses interest in the pointer after " + tries + " pounces"); boredAt = c0; }   // it won't fall for that one again until it moves
             pounceCd = g.Time + M.R(20, 45);
             stillT = 0;
+        }
+
+        Node WebNodeNear(V2 p, float r)
+        {
+            var w = MyWeb; if (w == null || !Usable(w)) return null;
+            Node best = null; float bd = r;
+            foreach (var n in w.Nodes) if (n.Active) { float d = V2.Dist(n.P, p); if (d < bd) { bd = d; best = n; } }
+            return best;
+        }
+        // the same game on its own web: it feels its way across the silk toward the still pointer, freezes, rushes it,
+        // finds nothing, and backs off toward the hub to watch
+        IEnumerator PouncePointerWeb()
+        {
+            V2 c0 = g.CursorPos;
+            Func<bool> moved = () => V2.Dist(g.CursorPos, c0) > 8 || g.CursorVel.Len > 40 || g.MouseBusy;
+            var w = MyWeb; var target = WebNodeNear(c0, 45); if (target == null) yield break;
+            State = "stalk"; M.Log("the pointer has been still over the web a while: stalking it");
+            g.Think(M.Chance(0.5f) ? "...something in my web?" : "what's that", 2);
+            sp.HasFocus = true; sp.Focus = c0;
+            yield return Wait(M.R(0.4f, 1f));
+            int tries = 0, maxTries = M.Rng.Next(4, 10);
+            while (!moved() && tries < maxTries && Usable(w))
+            {
+                if (sp.Interrupted) yield break;
+                // creep: node by node toward it, stopping a little short
+                State = "creep";
+                for (int step = 0; step < 12 && !moved(); step++)
+                {
+                    if (V2.Dist(sp.Pos, c0) < 40) break;
+                    Node next = null; float bd = V2.Dist(sp.Pos, c0) - 4;
+                    foreach (var n in w.Nodes) if (n.Active && V2.Dist(n.P, sp.Pos) < 45 && V2.Dist(n.P, sp.Pos) > 6) { float dd = V2.Dist(n.P, c0); if (dd < bd && dd > 30) { bd = dd; next = n; } }
+                    if (next == null) break;
+                    yield return GoNode(next, M.R(14, 22));
+                    if (!goOk || sp.Interrupted) { sp.HasFocus = false; yield break; }
+                    sp.HasFocus = true; sp.Focus = c0;
+                    yield return Wait(M.R(0.3f, 1.1f));
+                }
+                if (moved()) break;
+                State = "pounce"; tries++;
+                g.FlexWeb(w, sp.U, 0.4f);
+                yield return GoNode(target, 260); sp.LungeT = 0.28f;
+                if (sp.Interrupted) yield break;
+                g.Think(M.Chance(0.5f) ? "missed!?" : "huh?", 1.5f);
+                if (tries == 1) { M.Log("pounced on the pointer in the web - nothing there"); g.Journal.Milestone("first_pointer_pounce", "Pounced on your mouse pointer"); }
+                g.Journal.Count("pointer_pounces");
+                yield return Wait(M.R(0.3f, 0.7f));
+                if (moved()) break;
+                State = "skitter";
+                Node back = null; float bb = 0;
+                foreach (var n in w.Nodes) if (n.Active) { float dd = V2.Dist(n.P, c0); float dh = V2.Dist(n.P, sp.Pos); if (dh < 140 && dd > bb && dd < 160) { bb = dd; back = n; } }
+                if (back != null) { yield return GoNode(back, 150); if (sp.Interrupted) yield break; }
+                State = "watch";
+                float tw = 0, wd = M.R(1.5f, 4f);
+                while (tw < wd && !moved()) { sp.HasFocus = true; sp.Focus = g.CursorPos; Fidget(); tw += g.Dt; yield return null; }
+            }
+            sp.HasFocus = false;
+            if (moved()) M.Log("the pointer moved - " + (tries > 0 ? "it was alive after all" : "it backs off"));
+            else { M.Log("loses interest in the pointer after " + tries + " pounces"); boredAt = c0; }
+            pounceCd = g.Time + M.R(20, 45);
+            stillT = 0;
+            if (w != null && w.Hub != null && Usable(w)) yield return GoNode(w.Hub, 60);    // and back to the hub
         }
 
         IEnumerator Greet(bool welcome)

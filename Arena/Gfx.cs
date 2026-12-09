@@ -247,6 +247,21 @@ namespace SpiderShared
                 Line(prev, p, col, halo); prev = p;
             }
         }
+        // a solid ellipse (only in the colour pass: the outline drawn over it carries the halo)
+        public void FillEllipse(V2 c, V2 ax, V2 ay, float rx, float ry, uint col)
+        {
+            if (Halo || rx < 0.5f || ry < 0.5f) return;
+            float R = Math.Max(rx, ry);
+            int x0 = (int)Math.Floor(c.X - R), x1 = (int)Math.Ceiling(c.X + R), y0 = (int)Math.Floor(c.Y - R), y1 = (int)Math.Ceiling(c.Y + R);
+            float irx = 1 / (rx * rx), iry = 1 / (ry * ry);
+            for (int y = y0; y <= y1; y++)
+                for (int x = x0; x <= x1; x++)
+                {
+                    float dx = x - c.X, dy = y - c.Y;
+                    float u = dx * ax.X + dy * ax.Y, v = dx * ay.X + dy * ay.Y;
+                    if (u * u * irx + v * v * iry <= 1) Put(x, y, col);
+                }
+        }
         public void HitDisc(V2 c, int r)
         {
             int cx = (int)c.X, cy = (int)c.Y;

@@ -653,7 +653,7 @@ namespace SpiderArena
             f.State = "free"; f.Web = null; f.WebOwner = -1; f.Spring = -1; f.Claimant = -1; f.VY = -100; f.StuckT = 0;
             // a fly that tore free bolts away from the web and cannot blunder straight back in
             f.NoCatchT = 5; f.VX = R(-1, 1) * 150; f.GoalT = 4;
-            if (mons.Count > 0) { var m = mons[rng.Next(mons.Count)]; f.GX = R(m[0] + 30, m[2] - 30); f.GY = R(m[1] + 30, m[3] - 80); }
+            if (mons.Count > 0) { var m = mons[rng.Next(mons.Count)]; OpenSpot(m, out f.GX, out f.GY); }
         }
 
         // a perch is the top edge of a window (or the taskbar) that is not covered by a window above it
@@ -724,6 +724,26 @@ namespace SpiderArena
         }
         public static double PreyMeal(string kind) { return kind == "moth" ? 1.4 : kind == "gnat" ? 0.4 : kind == "wasp" ? 1.6 : 1; }
 
+        // Flies keep to the open air between windows - that's where webs are strung and where a jumping spider on a
+        // window edge can reach them. A window that fills (nearly) its whole screen is ignored: there's no open air
+        // left, so they fly over it as before.
+        static bool Floating(double[] r)
+        {
+            foreach (var m in mons)
+                if (r[0] < m[2] && r[2] > m[0] && r[1] < m[3] && r[3] > m[1])
+                    return (r[2] - r[0]) * (r[3] - r[1]) < 0.85 * (m[2] - m[0]) * (m[3] - m[1]);
+            return true;
+        }
+        static double[] OverWindow(double x, double y)
+        {
+            foreach (var r in occluders) if (Inside(r, x, y, 0) && r[3] - r[1] > 60 && Floating(r)) return r;
+            return null;
+        }
+        static void OpenSpot(double[] m, out double x, out double y)
+        {
+            x = R(m[0] + 30, m[2] - 30); y = R(m[1] + 30, m[3] - 80);
+            for (int t = 0; t < 16 && OverWindow(x, y) != null; t++) { x = R(m[0] + 30, m[2] - 30); y = R(m[1] + 30, m[3] - 80); }
+        }
         static void SpawnFly(double lured)
         {
             var m = mons[rng.Next(mons.Count)];
@@ -775,7 +795,7 @@ namespace SpiderArena
                         var hubs = new List<double[]>();
                         foreach (var c in clients) foreach (var w in c.Webs.Values) if (w.Hub >= 0 && w.Hub < w.Nodes.Length) hubs.Add(w.Nodes[w.Hub]);
                         if (hubs.Count > 0 && f.Lured && rng.NextDouble() < 0.35) { var h = hubs[rng.Next(hubs.Count)]; f.GX = h[0] + R(-90, 90); f.GY = h[1] + R(-90, 90); }
-                        else { var m = mons[rng.Next(mons.Count)]; f.GX = R(m[0] + 30, m[2] - 30); f.GY = R(m[1] + 30, m[3] - 80); }
+                        else { var m = mons[rng.Next(mons.Count)]; OpenSpot(m, out f.GX, out f.GY); }
                         f.Landing = false; f.LandCd -= 1;
                         if (f.Age < 75 && f.LandCd <= 0 && rain < 0.3 && f.Kind != "wasp" && rng.NextDouble() < (f.Kind == "moth" ? 0.25 : f.Kind == "gnat" ? 0.22 : 0.55)) PickPerch(f);   // flies settle often
                         if (f.Age > 70) { f.GX = f.X; f.GY = -5000; f.Landing = false; }
@@ -797,6 +817,14 @@ namespace SpiderArena
                     if (f.Landing && dl < 70) { cruise *= Math.Max(0.3, dl / 70); jit *= 0.25; }   // slows and steadies to touch down
                     f.VX += (dx / dl * cruise - f.VX) * k + R(-1, 1) * jit * dt;
                     f.VY += (dy / dl * cruise - f.VY) * k + R(-1, 1) * jit * dt;
+                    // drifted in over a window: veer back out the nearest side (not while settling on its edge)
+                    var ow = f.Landing ? null : OverWindow(f.X, f.Y);
+                    if (ow != null)
+                    {
+                        double el = f.X - ow[0], er = ow[2] - f.X, et = f.Y - ow[1], eb = ow[3] - f.Y, em = Math.Min(Math.Min(el, er), Math.Min(et, eb));
+                        double ex = em == el ? -1 : em == er ? 1 : 0, ey = ex != 0 ? 0 : em == et ? -1 : 1;
+                        f.VX += ex * 700 * dt; f.VY += ey * 700 * dt;
+                    }
                     double cdx = f.X - curX, cdy = f.Y - curY, cd = Math.Sqrt(cdx * cdx + cdy * cdy);
                     if (cd < Rules.FlyShyRadius && cd > 0.5)
                     {

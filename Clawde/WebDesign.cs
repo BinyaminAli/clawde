@@ -333,10 +333,10 @@ namespace DeskSpider
             {
                 if (sp.Interrupted) yield break;
                 if (s.Broken || !s.A.Active || !s.B.Active) continue;
-                yield return GoNode(s.A, 60);
+                yield return GoNode(s.A, 80);
                 if (sp.Interrupted) yield break;
                 if (!goOk) continue;
-                sp.LayFrom = s.A; yield return Straight(Two(Waypoint.OnNode(s.A), Waypoint.OnNode(s.B)), 45); sp.LayFrom = null;
+                sp.LayFrom = s.A; yield return Straight(Two(Waypoint.OnNode(s.A), Waypoint.OnNode(s.B)), 70); sp.LayFrom = null;
                 if (sp.Interrupted) yield break;
                 w.Activate(s, 0.97f);
             }
@@ -345,10 +345,10 @@ namespace DeskSpider
             {
                 if (sp.Interrupted) yield break;
                 if (s.Broken || !s.A.Active || !s.B.Active) continue;
-                yield return GoNode(s.A, 85);
+                yield return GoNode(s.A, 105);
                 if (sp.Interrupted) yield break;
                 if (!goOk) continue;
-                sp.LayFrom = s.A; yield return Straight(Two(Waypoint.OnNode(s.A), Waypoint.OnNode(s.B)), 85); sp.LayFrom = null;
+                sp.LayFrom = s.A; yield return Straight(Two(Waypoint.OnNode(s.A), Waypoint.OnNode(s.B)), 105); sp.LayFrom = null;
                 if (sp.Interrupted) yield break;
                 w.Activate(s, 0.98f);
             }

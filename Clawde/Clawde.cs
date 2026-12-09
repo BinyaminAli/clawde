@@ -443,7 +443,7 @@ namespace DeskSpider
             if (Rest != null && Rest.Nd == null && Rest.Sp == null) Rest.H = H0;
             // the fastest its legs can carry it: about nine strides a second, each three-quarters of a leg's reach
             float mr = 0; foreach (var l in Legs) mr += l.L1 + l.L2 + l.L3 * 0.85f;
-            MaxGait = 9 * 0.75f * mr / 8;
+            MaxGait = 13 * 0.75f * mr / 8;
         }
         public float MaxGait = 300;
 
@@ -470,9 +470,9 @@ namespace DeskSpider
             // what's asked for is an intent - a careful step (~40), an amble (~70), an errand (~100), a rush (150+) - and the
             // gap between them is widened so they look different: ambles slower, rushes much faster
             Intent = speed;
-            float sp = speed <= 0 ? 0 : 80 * (float)Math.Pow(speed / 80f, 1.35f);
+            float sp = speed <= 80 ? speed : 80 * (float)Math.Pow(speed / 80f, 1.35f);
             Route = r; RI = 0; RS = 0; RouteDone = false; RouteFailed = false; Speed = sp * S * G.Vigor * G.SpeciesPace; Air = air;
-            if (curSp < 1) { boutOn = true; boutT = M.R(0.6f, 2.5f); }
+            if (curSp < 1) { boutOn = true; boutT = M.R(1f, 3f); }
         }
 
         void TrackWp(Waypoint w, bool moveBody)
@@ -568,18 +568,20 @@ namespace DeskSpider
                     boutT -= dt;
                     if (boutT <= 0)
                     {
-                        float pauseP = Intent < 55 ? 0.85f : Intent < 95 ? 0.55f : Intent < 140 ? 0.2f : 0;
-                        if (boutOn && M.Chance(pauseP)) { boutOn = false; boutT = M.R(0.15f, Intent < 55 ? 1.1f : 0.6f); }
-                        else { boutOn = true; boutT = Intent < 55 ? M.R(0.5f, 1.8f) : Intent < 140 ? M.R(1f, 3.5f) : 9; boutMul = M.R(0.8f, 1.2f); }
+                        float pauseP = Intent <= 60 ? 0.45f : Intent <= 100 ? 0.2f : 0;
+                        if (V2.Dist(Pos, Route[Route.Count - 1].Pos()) < 80) pauseP = 0;           // nearly there: no point stopping
+                        if (boutOn && M.Chance(pauseP)) { boutOn = false; boutT = M.R(0.15f, Intent <= 60 ? 0.8f : 0.45f); }
+                        else { boutOn = true; boutT = Intent <= 60 ? M.R(1f, 2.5f) : M.R(1.5f, 4f); boutMul = M.R(0.85f, 1.2f); }
                     }
                     if (!boutOn) want = 0; else want *= boutMul;
                 }
                 // ease in to a stop over the last body length or so
-                float rem = V2.Dist(Pos, Route[Route.Count - 1].Pos()), stopD = 22 * S;
-                if (rem < stopD) want *= Math.Max(0.3f, rem / stopD);
+                // (not on a line it's laying: one run of silk leads straight into the next)
+                float rem = V2.Dist(Pos, Route[Route.Count - 1].Pos()), stopD = 14 * S;
+                if (!Air && rem < stopD) want *= Math.Max(0.4f, rem / stopD);
                 if (PauseT > 0) { PauseT -= dt; want = 0; }
                 // quick to start, quicker to stop
-                float acc = (want > curSp ? 900 : 2400) * S * dt;
+                float acc = (want > curSp ? 1400 : 2400) * Math.Max(1, S) * dt;
                 curSp = want > curSp ? Math.Min(want, curSp + acc) : Math.Max(want, curSp - acc);
                 CurSp = curSp;
                 RS += curSp * dt;   // PauseT: stopped dead mid-stride
@@ -600,7 +602,7 @@ namespace DeskSpider
                     Tangent = pb - pa; moving = true;
                     WebWeight(a, b, t, dt);
                 }
-                else { tp = Rest.Pos(); n = Rest.N; h = Rest.H; curSp = 0; }
+                else { tp = Rest.Pos(); n = Rest.N; h = Rest.H; curSp *= Math.Max(0, 1 - dt * 8); }
             }
             else
             {
@@ -867,7 +869,8 @@ namespace DeskSpider
             V2 vt = Vel - U * V2.Dot(Vel, U); float vspd = vt.Len;
             spdS = M.Lerp(spdS, Mode == SMode.Walk ? vspd : 0, Math.Min(1, dt * 12));
             float stride = (isHouse ? 22 : isCellar ? 30 : isJumper ? 10 : 15) * S, maxHz = isHouse || isJumper ? 8 : isCellar ? 3.2f : 5.5f;
-            stride = Math.Max(stride, spdS / maxHz);
+            float avgReach = 0; foreach (var lg in Legs) avgReach += lg.L1 + lg.L2 + lg.L3 * 0.85f; avgReach /= 8;
+            stride = M.Clamp(spdS / maxHz, stride, Math.Max(stride, avgReach * 0.75f));        // past that, the legs just go faster
             bool walking = canStep && spdS > 4 * S;
             float freq = walking ? spdS / stride : 0;
             gaitPh += freq * dt;
@@ -1879,12 +1882,12 @@ namespace DeskSpider
             int radFails = 0;
             if (kOpp >= 0 && !(resume && laid[k0] && laid[kOpp]))
             {
-                yield return GoNode(w.RadEnd[k0], 85);
+                yield return GoNode(w.RadEnd[k0], 110);
                 if (!goOk) { Abort(w); yield break; }
                 sp.LayFrom = w.RadEnd[k0];
                 var line = new List<Waypoint>(); line.Add(Waypoint.OnNode(w.RadEnd[k0])); line.Add(Waypoint.OnNode(w.Hub)); line.Add(Waypoint.OnNode(w.RadEnd[kOpp]));
                 g.FixWebNormals(line);
-                sp.SetRoute(line, 70, true);
+                sp.SetRoute(line, 95, true);
                 bool firstDone = false;
                 while (!sp.RouteDone)
                 {
@@ -1906,11 +1909,11 @@ namespace DeskSpider
                 if (g.SilkLow) { yield return SilkPause(); if (sp.Interrupted) yield break; }
                 Node rk = w.RadEnd[k];
                 if (!rk.Active && !rk.Pinned) continue;
-                yield return GoNode(rk, 85);
+                yield return GoNode(rk, 110);
                 if (sp.Interrupted) yield break;
                 if (!goOk) { if (++radFails > 3) { Abort(w); yield break; } continue; }   // skip an unreachable radial rather than give up
                 sp.LayFrom = rk;
-                yield return Straight(Two(Waypoint.OnNode(rk), Waypoint.OnNode(w.Hub)), 70);
+                yield return Straight(Two(Waypoint.OnNode(rk), Waypoint.OnNode(w.Hub)), 95);
                 sp.LayFrom = null;
                 if (sp.Interrupted) yield break;
                 ActivateChain(w, w.Radials[k], w.Hub, rk, 0.95f);
@@ -1928,13 +1931,13 @@ namespace DeskSpider
                 if (s.Active || !s.A.Active || !s.B.Active || s.Broken) continue;
                 if (cur != s.A)
                 {
-                    yield return GoNode(s.A, 80);
+                    yield return GoNode(s.A, 105);
                     if (sp.Interrupted) yield break;
                     if (!goOk) { if (g.Debug) M.Log("spiral skip"); continue; }
                 }
                 if (w.Advanced) EatAuxOutside(w, Math.Min(V2.Dist(s.A.P, w.Hub.P), V2.Dist(s.B.P, w.Hub.P)));
                 sp.LayFrom = s.A;
-                yield return Straight(Two(Waypoint.OnNode(s.A), Waypoint.OnNode(s.B)), 75);
+                yield return Straight(Two(Waypoint.OnNode(s.A), Waypoint.OnNode(s.B)), 100);
                 sp.LayFrom = null;
                 if (sp.Interrupted) yield break;
                 w.Activate(s, 1.02f);
@@ -2146,10 +2149,10 @@ namespace DeskSpider
                         if (pn != null && pn.Active)
                         {
                             State = "patrol"; sp.HasUp = false;
-                            yield return GoNode(pn, 50);
+                            yield return GoNode(pn, 75);
                             if (sp.Interrupted) yield break;
                             yield return Wait(M.R(0.6f, 2f));
-                            yield return GoNode(w.Hub, 50);
+                            yield return GoNode(w.Hub, 75);
                             if (!goOk) yield break;
                             State = "hub";
                         }
@@ -2263,7 +2266,7 @@ namespace DeskSpider
             yield return Wait(larder ? 0.2f : M.R(0.12f, 0.4f));
             if (f.Sp == null) { f.Taken = false; sp.HasFocus = false; yield break; }
             Node n = V2.Dist(sp.Pos, f.Sp.A.P) < V2.Dist(sp.Pos, f.Sp.B.P) ? f.Sp.A : f.Sp.B;
-            yield return GoNode(n, larder ? 60 : 100);
+            yield return GoNode(n, larder ? 90 : 210);                 // the rush
             if (!goOk || f.Sp == null) { f.Taken = false; yield break; }
             if (f.Kind == "wasp" && !larder) { yield return CutLoose(f); yield break; }
             var wp2 = new Waypoint(); wp2.Sp = f.Sp; wp2.H = 0;
@@ -2271,7 +2274,7 @@ namespace DeskSpider
             float back = 7 * sp.S / len;
             wp2.St = n == f.Sp.A ? Math.Max(0, f.St - back) : Math.Min(1, f.St + back);
             wp2.P = V2.Lerp(f.Sp.A.P, f.Sp.B.P, wp2.St);
-            yield return Straight(Two(Waypoint.OnNode(n), wp2), larder ? 40 : 55);
+            yield return Straight(Two(Waypoint.OnNode(n), wp2), larder ? 60 : 120);
             if (sp.Interrupted || f.Sp == null) { f.Taken = false; yield break; }
             if (g.Online && f.NetId >= 0)
             {
@@ -2324,7 +2327,7 @@ namespace DeskSpider
             {
                 if (g.Online && f.NetId >= 0) g.Send(new Dictionary<string, object> { { "type", "carry_fly" }, { "fly", f.NetId } });
                 f.Sp = null; f.Carried = true; sp.HasFocus = false;
-                yield return GoNode(w.Hub, g.IsHouse ? 70 : 55);
+                yield return GoNode(w.Hub, g.IsHouse ? 90 : 80);
                 if (sp.Interrupted) yield break;
                 State = "hunt";
             }
@@ -2730,7 +2733,7 @@ namespace DeskSpider
             Sp.UpdateShed(dt); UpdateHusks(dt); UpdateGrowth(dt); UpdateBrood(dt); UpdateMale(dt); UpdateWeatherMood(dt); UpdateDrips(dt); UpdateDrives(dt); UpdatePlaces(dt); UpdateReactions(dt); UpdateAnts(dt); UpdateGlance(dt); UpdateSurvey(dt); UpdateSilk(dt); UpdateSag(dt); UpdatePersist(dt);
             Br.Update(dt);
             NetUpdate(dt);
-            if (AnimDemoOn) { try { File.WriteAllText(Path.Combine(Plat.DataDir, "anim_pos.txt"), (int)Sp.Pos.X + " " + (int)Sp.Pos.Y); } catch { } }
+            if (AnimDemoOn || (Trace && FrameNo % 2 == 0)) { try { File.WriteAllText(Path.Combine(Plat.DataDir, AnimDemoOn ? "anim_pos.txt" : "pos_" + Name + ".txt"), (int)Sp.Pos.X + " " + (int)Sp.Pos.Y); } catch { } }
 #if !MAC
             if (Debug && FrameNo % 30 == 15 && !IsChild)
             {
@@ -2758,19 +2761,22 @@ namespace DeskSpider
                 if (bw != null) { int n = 0; foreach (var sp2 in bw.Springs) if (sp2.Active && M.Chance((float)frac)) { Break(sp2); n++; } M.Log("DEBUG broke " + n); }
             }
             dbgT -= dt;
-            if (Debug && dbgT <= 0)
+            // trace.flag (no speed-up, no forced build): the same status lines, for watching real behaviour over time
+            traceChk -= dt; if (traceChk <= 0) { traceChk = 5; Trace = File.Exists(Path.Combine(Plat.DataDir, "trace.flag")); }
+            if ((Debug || Trace) && dbgT <= 0)
             {
-                dbgT = 1f;
+                dbgT = Trace ? 0.5f : 1f;
                 int planted = 0; foreach (var l in Sp.Legs) if (l.Planted) planted++;
-                M.Log(string.Format("mode={0} pos={1:0},{2:0} rope={3}/{4} len={5:0} routeDone={6} ri={7}/{8} rest={9} planted={10} webs={11} springs={12} brain={13} segs={14} wins={15} mood={16} hp={17:0} st={18:0} en={19:0} online={20} fps={21} calm={22} upd={23:0.0}ms draw={24:0.0}ms",
+                M.Log(string.Format("mode={0} pos={1:0},{2:0} rope={3}/{4} len={5:0} routeDone={6} ri={7}/{8} rest={9} planted={10} webs={11} springs={12} brain={13} segs={14} wins={15} mood={16} hp={17:0} st={18:0} en={19:0} online={20} fps={21} calm={22} upd={23:0.0}ms draw={24:0.0}ms sp={25:0} want={26:0}",
                     Sp.Mode, Sp.Pos.X, Sp.Pos.Y, Sp.Rope, Sp.RopeMode, Sp.RopeLen, Sp.RouteDone, Sp.RI, Sp.Route == null ? 0 : Sp.Route.Count,
-                    Sp.Rest == null ? "null" : (Sp.Rest.Nd != null ? "node" : Sp.Rest.Hwnd + ":" + Sp.Rest.Side), planted, Webs.Count, ActiveSprings.Count, Br.State, World.Segs.Count, World.Wins.Count, Br.Mood, Health, Stamina, Energy, Online, FrameNo - dbgFrames, Calm, dbgU * 1000 / Math.Max(1, FrameNo - dbgFrames), dbgR * 1000 / Math.Max(1, FrameNo - dbgFrames)));
+                    Sp.Rest == null ? "null" : (Sp.Rest.Nd != null ? "node" : Sp.Rest.Hwnd + ":" + Sp.Rest.Side), planted, Webs.Count, ActiveSprings.Count, Br.State, World.Segs.Count, World.Wins.Count, Br.Mood, Health, Stamina, Energy, Online, FrameNo - dbgFrames, Calm, dbgU * 1000 / Math.Max(1, FrameNo - dbgFrames), dbgR * 1000 / Math.Max(1, FrameNo - dbgFrames), Sp.CurSp, Sp.Intent));
                 dbgFrames = FrameNo; dbgU = dbgR = 0;
             }
         }
         // debug: anim.flag (with debug.flag) puts the spider through its paces at normal speed - walk, stop, look, drop on a line, climb back - for checking animation
         public bool AnimDemoOn;
         public bool AnimDemo { get { return Debug && File.Exists(Path.Combine(Plat.DataDir, "anim.flag")); } }
+        float traceChk; public bool Trace;
         float dbgT; public bool Debug = File.Exists(Path.Combine(Plat.DataDir, "debug.flag")) || File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "debug.flag"));
 
         public void RebuildActiveNow() { RebuildActive(); }

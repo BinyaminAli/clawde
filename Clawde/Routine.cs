@@ -10,6 +10,7 @@ namespace DeskSpider
 {
     partial class Brain
     {
+        int[] recentOut = { -1, -1 };
         IEnumerator Outing()
         {
             var w = MyWeb;
@@ -34,7 +35,11 @@ namespace DeskSpider
                 usable ? 0.35f + 0.35f * g.Tidy : 0,                                                                 // 5 inspect the frame
                 0.2f + 0.8f * g.Curiosity + 0.25f * g.Hunger - 0.4f * g.Fatigue - 0.4f * g.Fear,                    // 6 stroll
             };
-            switch (Pick(sc))
+            // variety: whatever it did the last couple of outings appeals less now
+            foreach (int k in recentOut) if (k >= 0 && k < sc.Length) sc[k] *= 0.3f;
+            int pick = Pick(sc);
+            recentOut[1] = recentOut[0]; recentOut[0] = pick;
+            switch (pick)
             {
                 case 0: if (g.Light > 0.5f && !g.IsHouse) yield return DayRest(); else yield return Rest(); break;   // (a house spider's retreat is its funnel)
                 case 1: yield return VisitSac(sac); break;

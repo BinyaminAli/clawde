@@ -148,7 +148,7 @@ namespace DeskSpider
             }
             // a pointer held still near an edge looks a lot like a fly resting there: it stalks it and pounces, finds
             // nothing to bite, skitters back, and tries again - for as long as you keep the pointer still
-            if (stillT > pounceStill && g.Time > pounceCd && !g.MouseBusy && g.Fear < 0.5f)
+            if (stillT > pounceStill && g.Time > pounceCd && !g.MouseBusy && g.Fear < 0.5f && V2.Dist(g.CursorPos, boredAt) > 20)   // (not a pointer it has already given up on)
             {
                 pounceStill = M.R(3, 6); pounceCd = g.Time + 10;
                 float d = V2.Dist(g.CursorPos, sp.Pos);
@@ -174,7 +174,7 @@ namespace DeskSpider
             return false;
         }
 
-        float pounceCd = 20, pounceStill = 4;
+        float pounceCd = 20, pounceStill = 4; V2 boredAt = new V2(-9999, -9999);
         IEnumerator PouncePointer()
         {
             V2 c0 = g.CursorPos;
@@ -186,7 +186,8 @@ namespace DeskSpider
             sp.HasFocus = true; sp.Focus = c0;
             yield return Wait(M.R(0.4f, 1f));
             int tries = 0;
-            while (!moved() && tries < 10)
+            int maxTries = M.Rng.Next(5, 12);
+            while (!moved() && tries < maxTries)
             {
                 if (sp.Interrupted) yield break;
                 // walk to a spot short of it on the same edge, coming from whichever side it's on now
@@ -232,7 +233,7 @@ namespace DeskSpider
             }
             sp.HasFocus = false; sp.HasLook = false;
             if (moved()) { M.Log("the pointer moved - " + (tries > 0 ? "it was alive after all" : "it backs off")); sp.LungeT = 0; }
-            else M.Log("loses interest in the pointer after " + tries + " pounces");
+            else { M.Log("loses interest in the pointer after " + tries + " pounces"); boredAt = c0; }   // it won't fall for that one again until it moves
             pounceCd = g.Time + M.R(20, 45);
             stillT = 0;
         }

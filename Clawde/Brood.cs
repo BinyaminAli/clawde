@@ -193,13 +193,36 @@ namespace DeskSpider
             State = "egg-site";
             M.Log("BROOD: heavy with eggs, looking for a sheltered spot for the sac");
             V2 from = MyWeb != null && MyWeb.Hub != null ? MyWeb.Hub.P : sp.Pos;
+            // Where to put it: somewhere sheltered - best under a window (a roof over the eggs), at a pinch against a
+            // window's side - not right in the web, not far off, and away from sacs it has already laid. Several spots
+            // are weighed and one picked with some chance in it, so the brood is spread about rather than piled in the
+            // one spot nearest the hub.
             Seg best = null; float bd = float.MaxValue, along = 0;
+            var cands = new List<KeyValuePair<float, KeyValuePair<Seg, float>>>(); float total = 0;
             foreach (var s in g.World.Segs)
             {
-                if (!s.Hz || s.N.Y < 0.5f || s.Len < 40) continue;              // the underside of a window: a roof over the eggs
-                float a = M.Clamp(s.Along(from), s.A + 18, s.B - 18);
-                float d = V2.Dist(s.At(a), from);
-                if (d < bd) { bd = d; best = s; along = a; }
+                bool roof = s.Hz && s.N.Y > 0.5f, wall = !s.Hz && s.Hwnd != IntPtr.Zero;
+                if ((!roof && !wall) || s.Len < 40) continue;
+                for (int k = 0; k < 10; k++)
+                {
+                    float a = M.R(s.A + 18, s.B - 18); V2 q = s.At(a);
+                    if (!g.World.InMon(q)) continue;
+                    float d = V2.Dist(q, from); if (d > 900) continue;
+                    float sc = (roof ? 1f : 0.35f) * (float)Math.Exp(-d / 500f) * (d < 70 ? 0.3f : 1f);
+                    foreach (var o in g.Sacs) { float od = V2.Dist(o.P, q); sc *= od < 60 ? 0 : 1 - 0.85f * (float)Math.Exp(-(od - 60) / 120f); }
+                    sc *= M.R(0.6f, 1.4f);
+                    if (sc <= 0.001f) continue;
+                    sc *= sc;                                                    // favour the better spots, without being sure of it
+                    cands.Add(new KeyValuePair<float, KeyValuePair<Seg, float>>(sc, new KeyValuePair<Seg, float>(s, a))); total += sc;
+                }
+            }
+            if (cands.Count > 0)
+            {
+                float r = M.R(0, total);
+                foreach (var c in cands) { r -= c.Key; if (r <= 0) { best = c.Value.Key; along = c.Value.Value; break; } }
+                if (best == null) { best = cands[cands.Count - 1].Value.Key; along = cands[cands.Count - 1].Value.Value; }
+                bd = V2.Dist(best.At(along), from);
+                M.Log("BROOD: weighed " + cands.Count + " spots; going " + (int)bd + "px to " + (best.Hz ? "the underside of a window" : "the side of a window"));
             }
             if (best != null && bd < 900)
             {

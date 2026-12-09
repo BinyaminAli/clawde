@@ -146,6 +146,19 @@ namespace DeskSpider
                 boldCd = g.Time + 300; g.Explore(240);
                 M.Log("the desk has gone quiet; it ventures further");
             }
+            // a pointer held still near an edge looks a lot like a fly resting there: it stalks it and pounces, finds
+            // nothing to bite, skitters back, and tries again - for as long as you keep the pointer still
+            if (stillT > pounceStill && g.Time > pounceCd && !g.MouseBusy && g.Fear < 0.5f)
+            {
+                pounceStill = M.R(3, 6); pounceCd = g.Time + 10;
+                float d = V2.Dist(g.CursorPos, sp.Pos);
+                if (d > 50 && d < 380 && g.NearestSeg(g.CursorPos, 55) != null && M.Chance(0.3f + 0.4f * g.Bold + 0.3f * g.Hunger + 0.2f * g.Curiosity))
+                {
+                    Cleanup(); stack.Clear(); waiting = false;
+                    stack.Push(Wrap(PouncePointer(), 1, "play"));
+                    return true;
+                }
+            }
             // a trusted pointer resting nearby: worth a closer look
             if (g.Trust > 0.65f - 0.3f * g.Bold && stillT > 2 && g.Time > greetCd && !g.MouseBusy)
             {
@@ -159,6 +172,69 @@ namespace DeskSpider
                 greetCd = g.Time + 8;
             }
             return false;
+        }
+
+        float pounceCd = 20, pounceStill = 4;
+        IEnumerator PouncePointer()
+        {
+            V2 c0 = g.CursorPos;
+            var seg = g.NearestSeg(c0, 55); if (seg == null) yield break;
+            Func<bool> moved = () => V2.Dist(g.CursorPos, c0) > 8 || g.CursorVel.Len > 40 || g.MouseBusy;
+            float at = M.Clamp(seg.Along(c0), seg.A + 4, seg.B - 4);
+            State = "stalk"; M.Log("the pointer has been still a while: stalking it like a resting fly");
+            g.Think(M.Chance(0.5f) ? "...a fly?" : "what's that", 2);
+            sp.HasFocus = true; sp.Focus = c0;
+            yield return Wait(M.R(0.4f, 1f));
+            int tries = 0;
+            while (!moved() && tries < 10)
+            {
+                if (sp.Interrupted) yield break;
+                // walk to a spot short of it on the same edge, coming from whichever side it's on now
+                float side = seg.Along(sp.Pos) < at ? -1 : 1;
+                float stand = M.Clamp(at + side * M.R(60, 90), seg.A + 6, seg.B - 6);
+                if (V2.Dist(sp.Pos, seg.At(stand)) > 14)
+                {
+                    yield return GoSurf(seg, stand, tries == 0 ? 80 : 55);
+                    if (!goOk || sp.Interrupted) { sp.HasFocus = false; yield break; }
+                }
+                if (moved()) break;
+                // the creep
+                State = "creep";
+                for (int step = 0; step < 30 && !moved(); step++)
+                {
+                    float d = Math.Abs(seg.Along(sp.Pos) - at), dir = Math.Sign(at - seg.Along(sp.Pos));
+                    sp.HasFocus = true; sp.Focus = g.CursorPos;
+                    if (d <= 32) break;
+                    yield return GoSurf(seg, M.Clamp(seg.Along(sp.Pos) + dir * Math.Min(d - 28, M.R(6, 14)), seg.A + 4, seg.B - 4), M.R(10, 17));
+                    if (!goOk || sp.Interrupted) { sp.HasFocus = false; yield break; }
+                    yield return Wait(M.R(0.3f, 1.2f));
+                }
+                if (moved()) break;
+                // the pounce
+                State = "pounce"; tries++;
+                sp.LungeT = 0.28f;
+                yield return GoSurf(seg, at, 280);
+                if (sp.Interrupted) yield break;
+                g.Think(M.Chance(0.5f) ? "missed!?" : "huh?", 1.5f);
+                if (tries == 1) { M.Log("pounced on the pointer - nothing to bite"); g.Journal.Milestone("first_pointer_pounce", "Pounced on your mouse pointer"); }
+                g.Journal.Count("pointer_pounces");
+                yield return Wait(M.R(0.3f, 0.7f));
+                if (moved()) break;
+                // and skitters back, turns, and watches it
+                State = "skitter";
+                float back = M.Clamp(at + side * M.R(70, 130), seg.A + 6, seg.B - 6);      // back the way it came
+                yield return GoSurf(seg, back, 160);
+                if (sp.Interrupted) yield break;
+                State = "watch";
+                float w = 0, wd = M.R(1.5f, 4f);
+                while (w < wd && !moved()) { sp.HasFocus = true; sp.Focus = g.CursorPos; Fidget(); w += g.Dt; yield return null; }
+                sp.Wiggle = false;
+            }
+            sp.HasFocus = false; sp.HasLook = false;
+            if (moved()) { M.Log("the pointer moved - " + (tries > 0 ? "it was alive after all" : "it backs off")); sp.LungeT = 0; }
+            else M.Log("loses interest in the pointer after " + tries + " pounces");
+            pounceCd = g.Time + M.R(20, 45);
+            stillT = 0;
         }
 
         IEnumerator Greet(bool welcome)

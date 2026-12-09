@@ -671,6 +671,23 @@ namespace SpiderArena
         }
         static void PickPerch(HFly f)
         {
+            // flies settle where they settle - but a sunny window edge near a spider out on the prowl is as likely a
+            // spot as any, and that's where the stalk-and-pounce happens: most landings pick a perch in sight of one
+            var prowl = new List<Client>();
+            foreach (var c in clients) if (c.Hello && Fresh(c) && !c.Ko && c.OnWeb == null) prowl.Add(c);
+            if (prowl.Count > 0 && rng.NextDouble() < 0.6)
+            {
+                var c = prowl[rng.Next(prowl.Count)];
+                for (int tries = 0; tries < 12 && occluders.Count > 0; tries++)
+                {
+                    var r = occluders[rng.Next(occluders.Count)];
+                    if (r[2] - r[0] < 60) continue;
+                    double x = Math.Max(r[0] + 15, Math.Min(r[2] - 15, c.X + R(-380, 380))), y = r[1] - 2;
+                    double d = Dist(x, y, c.X, c.Y);
+                    if (d < 110 || d > 400 || !PerchOk(x, y) || Dist(x, y, f.X, f.Y) > 1400) continue;
+                    f.GX = x; f.GY = y; f.GoalT = 10; f.Landing = true; return;
+                }
+            }
             for (int tries = 0; tries < 6 && occluders.Count > 0; tries++)
             {
                 var r = occluders[rng.Next(occluders.Count)];
@@ -760,7 +777,7 @@ namespace SpiderArena
                         if (hubs.Count > 0 && f.Lured && rng.NextDouble() < 0.35) { var h = hubs[rng.Next(hubs.Count)]; f.GX = h[0] + R(-90, 90); f.GY = h[1] + R(-90, 90); }
                         else { var m = mons[rng.Next(mons.Count)]; f.GX = R(m[0] + 30, m[2] - 30); f.GY = R(m[1] + 30, m[3] - 80); }
                         f.Landing = false; f.LandCd -= 1;
-                        if (f.Age < 60 && f.LandCd <= 0 && rain < 0.3 && f.Kind != "wasp" && rng.NextDouble() < (f.Kind == "moth" ? 0.12 : f.Kind == "gnat" ? 0.1 : 0.3)) PickPerch(f);
+                        if (f.Age < 75 && f.LandCd <= 0 && rain < 0.3 && f.Kind != "wasp" && rng.NextDouble() < (f.Kind == "moth" ? 0.25 : f.Kind == "gnat" ? 0.22 : 0.55)) PickPerch(f);   // flies settle often
                         if (f.Age > 70) { f.GX = f.X; f.GY = -5000; f.Landing = false; }
                     }
                     if (f.Landing && Dist(f.X, f.Y, f.GX, f.GY) < 16 && PerchOk(f.GX, f.GY))

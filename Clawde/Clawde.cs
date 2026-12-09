@@ -3375,16 +3375,19 @@ namespace DeskSpider
             Cv.Present(Form.Handle);
         }
 
+        // silk is drawn half see-through, so a spider standing in its web (all fine lines itself) doesn't vanish into it
+        public static float WebOpacity = 0.5f;
+        static uint Fade(uint c, float k) { uint a = (uint)((c >> 24) * k), r = (uint)(((c >> 16) & 255) * k), gg = (uint)(((c >> 8) & 255) * k), b = (uint)((c & 255) * k); return (a << 24) | (r << 16) | (gg << 8) | b; }
         void DrawScene()
         {
-            uint sh = HaloOn ? cSilkHalo : 0, hh = HaloOn ? cHalo : 0;
+            uint sh = HaloOn ? Fade(cSilkHalo, WebOpacity) : 0, hh = HaloOn ? cHalo : 0;
             foreach (var s in ActiveSprings)
             {
                 uint c = s.Kind == 2 ? (s.W.Wear > 0.05f ? AgedSpiral(s.W.Wear) : cSpiral) : s.Kind == 3 ? cDrag : cSilk;
                 // the web's history in its silk: threads laid in the last while are brighter, so repairs and extensions
                 // stand out against the original until they weather in
                 if (s.Kind != 3 && !Cv.Halo) { float age = Time - s.Born; if (age < 900 && s.W.Complete) { int k = (int)(30 * (1 - age / 900)); c = Canvas.Col(Math.Min(255, (int)(c >> 24) + k), 236 + k / 2, 240 + k / 3, 242 + k / 3 > 255 ? 255 : 242 + k / 3); } }
-                if (s == hoverSpring && !Cv.Halo) c = cHover;
+                if (s == hoverSpring && !Cv.Halo) c = cHover; else c = Fade(c, WebOpacity);
                 Cv.Line(s.A.P, s.B.P, c, sh);
                 if (s.W.Wear > 0.2f && !Cv.Halo && s.Kind != 3 && ((uint)s.Id * 2654435761u) % 100 < (uint)(s.W.Wear * 30)) Cv.Dot(V2.Lerp(s.A.P, s.B.P, ((uint)s.Id * 37 % 80 + 10) / 100f), cDust, 0);   // specks of dust
                 if (s.Wet > 0.04f && !Cv.Halo && s.Kind != 3) DrawBeads(s);
@@ -3399,13 +3402,13 @@ namespace DeskSpider
                     float s = i / 12f;
                     V2 p = V2.Lerp(a, tip, s) + perp * ((float)Math.Sin(s * Math.PI * 2 + Time * 9) * 6 * (1 - e) * s)
                         + new V2(M.Clamp(Wind, -60, 60) * 0.35f, 14) * (4 * s * (1 - s) * (1 - e * 0.85f));
-                    Cv.Line(prev, p, cSilk, sh); prev = p;
+                    Cv.Line(prev, p, Fade(cSilk, WebOpacity), sh); prev = p;
                 }
             }
             if (!Cv.Halo) foreach (var w in Webs) DrawSheetHaze(w);
             foreach (var w in Webs)
                 if (w.Deco != null && !w.Abandoned && w.Hub != null && w.Hub.Active)
-                    for (int i = 0; i + 1 < Math.Min(w.DecoN, w.Deco.Count); i += 2) Cv.Line(w.Hub.P + w.Deco[i], w.Hub.P + w.Deco[i + 1], cSilk, sh);
+                    for (int i = 0; i + 1 < Math.Min(w.DecoN, w.Deco.Count); i += 2) Cv.Line(w.Hub.P + w.Deco[i], w.Hub.P + w.Deco[i + 1], Fade(cSilk, WebOpacity), sh);
             if (Gossamer > 0 && !Cv.Halo) DrawGossamer(sh);
             if (!Cv.Halo) DrawBrood(sh);
             if (!Cv.Halo) { DrawHusks(); DrawDrips(); }

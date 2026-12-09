@@ -79,7 +79,7 @@ namespace SpiderArena
         static Random rng = new Random();
         static double R(double a, double b) { return a + rng.NextDouble() * (b - a); }
 
-        static void Log(string s) { try { File.AppendAllText(Path.Combine(Plat.DataDir, "arenahub.log"), DateTime.Now.ToString("HH:mm:ss ") + s + "\r\n"); } catch { } }
+        static void Log(string s) { try { File.AppendAllText(Path.Combine(Plat.DataDir, Rules.Port == 47800 ? "arenahub.log" : "arenahub_" + Rules.Port + ".log"), DateTime.Now.ToString("HH:mm:ss ") + s + "\r\n"); } catch { } }
 
         static double Speed = 1, lastWeatherTest = -99;   // time scale for accelerated testing; every client follows it
 #if MAC
@@ -105,7 +105,7 @@ namespace SpiderArena
             for (int i = 0; i + 1 < args.Length; i++) if (args[i] == "--speed") double.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out Speed);
             Speed = Math.Max(0.25, Math.Min(8, Speed));
             bool created;
-            using (var mtx = new Mutex(true, "SpiderArenaHub_v1", out created))
+            using (var mtx = new Mutex(true, Rules.Port == 47800 ? "SpiderArenaHub_v1" : "SpiderArenaHub_v1_" + Rules.Port, out created))
             {
                 if (!created) return;
                 TcpListener listener;

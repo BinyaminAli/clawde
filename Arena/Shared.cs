@@ -13,7 +13,9 @@ namespace SpiderShared
     public static class Rules
     {
         public const int Proto = 1;
-        public const int Port = 47800;
+        // the hub's port: CLAWDE_PORT gives a test run a hub (and world) of its own, apart from the spiders already on the desk
+        public static readonly int Port = PortFromEnv();
+        static int PortFromEnv() { int p; var e = Environment.GetEnvironmentVariable("CLAWDE_PORT"); return e != null && int.TryParse(e, out p) && p > 1024 && p < 65536 ? p : 47800; }
         // physics
         public static double Gravity = 1500;          // px/s^2, spider bodies
         public static double SilkGravity = 120;       // px/s^2, silk nodes

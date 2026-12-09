@@ -145,6 +145,7 @@ namespace DeskSpider
                 sp.HasFocus = true; sp.Focus = f.P; f.Eat = t / eatT * 0.9f;
                 t += g.Dt; yield return null;
             }
+            yield return HubMealWait(id); if (sp.Interrupted) yield break;
             g.Send(new Dictionary<string, object> { { "type", "eat_fly" }, { "fly", id } });
             f.Dead = true; sp.HasFocus = false;
             g.DropHusk(f.P, kind, false);

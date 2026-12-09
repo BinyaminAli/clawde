@@ -2176,6 +2176,7 @@ namespace DeskSpider
                 sp.HasFocus = true; sp.Focus = f.P;
                 f.Eat = t / eatT * 0.6f; t += g.Dt; yield return null;
             }
+            if (g.Online && f.NetId >= 0) { yield return HubMealWait(f.NetId); if (sp.Interrupted) { sp.HasFocus = false; yield break; } }
             f.Dead = true; sp.HasFocus = false;
             if (g.Online && f.NetId >= 0) g.Send(new Dictionary<string, object> { { "type", "eat_fly" }, { "fly", f.NetId } });
             else if (!g.Online) g.Energy = Math.Min((float)Rules.MaxEnergy, g.Energy + (float)Rules.FlyEnergy * Game.PreyMeal(f.Kind));

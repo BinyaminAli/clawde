@@ -1402,6 +1402,16 @@ namespace DeskSpider
             float t = 0;
             while (t < 1.5f && !g.ClaimResults.ContainsKey(id)) { t += g.Dt; yield return null; }
             int v; claimOk = g.ClaimResults.TryGetValue(id, out v) && v == 1;
+            if (claimOk) claimTick[id] = Environment.TickCount;
+        }
+        // The hub times a meal in real seconds from the claim; the spider's own clock can run faster (sim speed), and a
+        // gnat is quick to eat. Telling the hub "eaten" too soon got the meal refused - eaten, but no food from it.
+        Dictionary<int, int> claimTick = new Dictionary<int, int>();
+        IEnumerator HubMealWait(int id)
+        {
+            int t0; if (!claimTick.TryGetValue(id, out t0)) yield break;
+            while (Environment.TickCount - t0 < (int)(Rules.EatTime * 1000) + 250) { if (sp.Interrupted) yield break; yield return null; }
+            claimTick.Remove(id);
         }
 
         // ---------------- trespassing: walking out on another spider's web
@@ -1567,6 +1577,7 @@ namespace DeskSpider
             g.Flies.Add(f);
             float t = 0, dur = (float)Rules.EatTime + 0.6f;
             while (t < dur) { sp.HasFocus = true; sp.Focus = f.P; f.Eat = t / dur * 0.9f; t += g.Dt; yield return null; }
+            yield return HubMealWait(pf.Id);
             g.Send(new Dictionary<string, object> { { "type", "eat_fly" }, { "fly", pf.Id } });
             f.Dead = true; sp.HasFocus = false;
             M.Log("stole and ate fly " + pf.Id);

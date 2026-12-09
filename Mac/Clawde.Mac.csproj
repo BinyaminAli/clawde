@@ -21,7 +21,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Clawde/*.cs" />
-    <Compile Include="../Arena/Shared.cs;../Arena/Gfx.cs;../Arena/ArenaHub.cs;../Arena/Fauna.cs;../Arena/Weather.cs" />
+    <Compile Include="../Arena/Shared.cs;../Arena/Gfx.cs;../Arena/ArenaHub.cs;../Arena/Fauna.cs;../Arena/Weather.cs;../Arena/Garden.cs" />
     <Compile Include="MacPlat.cs;MiniJson.cs" />
   </ItemGroup>
 </Project>

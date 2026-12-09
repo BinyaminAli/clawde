@@ -249,6 +249,7 @@ namespace DeskSpider
                 case "peer_web": PeerWeb(m); break;
                 case "peer_web_remove": Foreign.Remove(J.I(m, "owner", -1) + ":" + J.S(m, "web")); break;
                 case "world": WorldMsg(m); break;
+                case "garden": GardenMsg(m); break;
                 case "damage": DamageMsg(m); break;
                 case "fed_on": Br.FedOnResult = 1; break;
                 case "eaten_by": M.Log("was fed on by " + RivalName(J.I(m, "by", -1)) + " while knocked out"); Think("ow...", 3); Journal.Note("Was nearly eaten by " + RivalName(J.I(m, "by", -1))); break;

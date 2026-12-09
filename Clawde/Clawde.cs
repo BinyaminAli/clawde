@@ -2286,7 +2286,7 @@ namespace DeskSpider
             {
                 // a house spider doesn't wrap: it bites, hangs on while the venom works, then drags the prey home
                 sp.LungeT = 0.25f;
-                float hold = f.Kind == "moth" ? 2.2f : f.Kind == "gnat" ? 0.5f : 1.2f;
+                float hold = f.Kind == "moth" || f.Kind == "bee" ? 2.2f : f.Kind == "gnat" ? 0.5f : 1.2f;
                 g.Track("holding on", () => State == "hunt" && t < hold ? t / hold : -1);
                 while (t < hold)
                 {
@@ -2302,7 +2302,7 @@ namespace DeskSpider
             else if (!larder)
             {
                 sp.LungeT = 0.25f;                                   // venomous bite first, then the wrap
-                float wrapT = f.Kind == "moth" ? 3.6f : f.Kind == "gnat" ? 1.1f : 2.2f;
+                float wrapT = f.Kind == "moth" || f.Kind == "butterfly" ? 3.6f : f.Kind == "gnat" ? 1.1f : 2.2f;
                 g.Track("wrapping the " + f.Kind, () => State == "hunt" && !f.Wrapped ? t / wrapT : -1);
                 t = 0;
                 while (t < wrapT)
@@ -2331,7 +2331,7 @@ namespace DeskSpider
                 if (sp.Interrupted) yield break;
                 State = "hunt";
             }
-            float eatT = f.Kind == "moth" ? 6.5f : f.Kind == "gnat" ? 2f : 4f;
+            float eatT = f.Kind == "moth" || f.Kind == "bee" ? 6.5f : f.Kind == "gnat" ? 2f : 4f;
             g.Track("eating the " + f.Kind, () => State == "hunt" && !f.Dead ? t / eatT : -1);
             t = 0;
             while (t < eatT)
@@ -3023,7 +3023,7 @@ namespace DeskSpider
             }
         }
         public void CutStrand(Spring s) { Break(s); }
-        public static float PreyMeal(string kind) { return kind == "moth" ? 1.4f : kind == "gnat" ? 0.4f : kind == "wasp" ? 1.6f : 1f; }
+        public static float PreyMeal(string kind) { return kind == "bee" ? 1.2f : kind == "butterfly" ? 0.9f : kind == "moth" ? 1.4f : kind == "gnat" ? 0.4f : kind == "wasp" ? 1.6f : 1f; }
 
         void Break(Spring s)
         {
@@ -3639,6 +3639,37 @@ namespace DeskSpider
                 Cv.Line(f.P + j - dir * (3f * s) + pr * (1.1f * s), f.P + j - dir * (3f * s) - pr * (1.1f * s), cFly, 0);
                 float wa2 = f.Struggle < 0.06f ? 1.5f : 0.6f;
                 Cv.Line(f.P + j, f.P + j + (-dir).Rot(wa2) * (5f * s), cWing, 0); Cv.Line(f.P + j, f.P + j + (-dir).Rot(-wa2) * (5f * s), cWing, 0);
+                return;
+            }
+            if (f.Kind == "bee")
+            {
+                // a bee caught in silk: buzzing hard, abdomen curling to sting
+                uint amber = Canvas.Col(255, 228, 172, 44), dk = Canvas.Col(255, 44, 32, 20);
+                V2 j = f.Struggle < 0.06f ? pr * (0.7f * s * (float)Math.Sin(FrameNo * 1.1f)) : new V2(0, 0);
+                Cv.FillEllipse(f.P + j - dir * (1.4f * s), dir, pr, 2.5f * s, 1.7f * s, amber);
+                Cv.Ellipse(f.P + j - dir * (1.4f * s), dir, pr, 2.5f * s, 1.7f * s, 10, dk, hh);
+                Cv.Line(f.P + j - dir * (1.6f * s) + pr * (1.5f * s), f.P + j - dir * (1.6f * s) - pr * (1.5f * s), dk, 0);
+                Cv.Line(f.P + j - dir * (2.7f * s) + pr * (1.2f * s), f.P + j - dir * (2.7f * s) - pr * (1.2f * s), dk, 0);
+                Cv.Ellipse(f.P + j + dir * (1f * s), dir, pr, 1.3f * s, 1.3f * s, 8, dk, hh);
+                Cv.Dot(f.P + j + dir * (2.5f * s), dk, hh);
+                float wb = f.Struggle < 0.06f ? ((FrameNo & 1) == 0 ? 0.6f : 1.4f) : 0.5f;
+                Cv.Line(f.P + j, f.P + j + (-dir).Rot(wb) * (4f * s), cWing, 0); Cv.Line(f.P + j, f.P + j + (-dir).Rot(-wb) * (4f * s), cWing, 0);
+                if (f.Wrap > 0) { int n = (int)(f.Wrap * 6); for (int i = 0; i < n; i++) { V2 d = V2.FromAngle(i * 1.1f + f.Wrap * 3); Cv.Line(f.P - d * (4 * s), f.P + d * (4 * s), cSilk, 0); } }
+                return;
+            }
+            if (f.Kind == "butterfly")
+            {
+                // a butterfly in the web: wings stuck open, beating now and then
+                uint wing = Canvas.Col(255, 236, 124, 36), dk = Canvas.Col(255, 40, 30, 24);
+                float open = f.Struggle < 0.06f ? 1f : 0.75f;
+                for (int sd = -1; sd <= 1; sd += 2)
+                {
+                    V2 fw = f.P + pr * (sd * 3.6f * open * s) + dir * (0.8f * s), hw = f.P + pr * (sd * 2.6f * open * s) - dir * (1.8f * s);
+                    Cv.FillEllipse(hw, pr, dir, 2.2f * s * open, 1.8f * s, Canvas.Col(255, 200, 104, 30)); Cv.Ellipse(hw, pr, dir, 2.2f * s * open, 1.8f * s, 10, dk, hh);
+                    Cv.FillEllipse(fw, pr, dir, 3.2f * s * open, 2.2f * s, wing); Cv.Ellipse(fw, pr, dir, 3.2f * s * open, 2.2f * s, 12, dk, hh);
+                }
+                Cv.Line(f.P - dir * (2.6f * s), f.P + dir * (2.2f * s), dk, hh);
+                if (f.Wrap > 0) { int n = (int)(f.Wrap * 7); for (int i = 0; i < n; i++) { V2 d = V2.FromAngle(i * 1.1f + f.Wrap * 3); Cv.Line(f.P - d * (5 * s), f.P + d * (5 * s), cSilk, 0); } }
                 return;
             }
             if (f.Kind == "moth")

@@ -22,7 +22,20 @@ namespace DeskSpider
         public float X, Y, VX, VY, Dir, Phase, Delay, Life, Spin, Pause, Panic, MetT, HomeT, Stride;
         public IntPtr Hwnd; public int Side; public float A, B; public bool Gone, Falling, Home; public Husk Carry; public bool Leader;
         public bool Soldier, Scout, HasGoal; public float GoalX;
+        // the colony's work: a share of a load, a climb up a flower stem, a grain of dug-out dirt, a call for help
+        public Load Haul; public GFlower Stem; public float Climb, ClimbV, Sip, Tug, Groom, FoodX, DigX, MarkT, TrailT; public bool Nectar, Grain, Follow, HasFood; public Load Recruit;
     }
+
+    // something too big for one ant: a leaf, a wrapped prey bundle. Ants gather round it and carry it together.
+    class Load
+    {
+        public float X, Y, VX, VY, Size, Dir = 1, MoveT, Wait, Life, Spin, Ang, Wob, Value = 1, MarkT; public IntPtr Hwnd; public int Side; public float A, B;
+        public int Need; public bool Falling, Gone, Moving, Called; public Husk H; public string Kind; public uint Col;
+        public readonly List<Ant> Crew = new List<Ant>();
+    }
+    class GFlower { public int Id; public V2 Base, Head; public string Stage; public float Nectar; public bool Seen; }
+    class GLitter { public int Id; public string Kind; public V2 P; public float Size; public uint Col; }
+    class Mark { public IntPtr H; public int Side; public float X, Y, S; }
 
     partial class Game
     {
@@ -35,6 +48,13 @@ namespace DeskSpider
         // the anthill on the taskbar: which taskbar (its class), how far along it, how big it has grown
         string hillCls; float hillOff, hillFood, scoutT = 45, defendCd, biteCd; bool hillHere;
         float HillSize { get { return Math.Min(2.2f, 1 + hillFood * 0.06f); } }
+        public readonly List<Load> Loads = new List<Load>();
+        readonly List<Ant> antsBorn = new List<Ant>();             // sent out while the colony is being updated: they join after
+        readonly Dictionary<int, GFlower> gFlowers = new Dictionary<int, GFlower>();
+        readonly List<GLitter> gLitter = new List<GLitter>();
+        readonly List<Mark> marks = new List<Mark>();
+        readonly List<float[]> crumbs = new List<float[]>();         // dug-out grains by the hill: offset from the entrance, age
+        float forageT = 40, digT = 8, markDecayT;
 
         // everything an ant can stand on: the tops of windows, and the top of the taskbar (not the screen's bottom
         // edge hidden behind it)
@@ -60,7 +80,7 @@ namespace DeskSpider
             var fl = System.IO.Path.Combine(Plat.DataDir, "ants.flag");
             if (Debug && FrameNo % 30 == 7 && System.IO.File.Exists(fl)) { try { System.IO.File.Delete(fl); } catch { } SpawnTrail(); }
             if (hillCls == null && nestOpen && Ants.Count == 0) { nestT -= dt; if (nestT <= 0) nestOpen = false; }    // the crack closes up
-            if (Ants.Count == 0 && hillCls == null) return;
+            if (Ants.Count == 0 && hillCls == null && Loads.Count == 0) return;
             antSegT -= dt;
             bool track = antSegT <= 0; if (track) { antSegT = 0.2f; FindLedges(); }
             if (track && hillCls != null)
@@ -72,6 +92,8 @@ namespace DeskSpider
                 if (!hillHere) nestLost = true;
             }
             if (hillHere) HillLife(dt, weather);
+            UpdateLoads(dt, track);
+            UpdateMarks(dt);
             if (Ants.Count == 0) return;
             if (track && nestOpen && hillCls == null)
             {
@@ -98,10 +120,19 @@ namespace DeskSpider
                     }
                     if (a.Falling) continue;
                     a.MetT -= dt;
+                    if (a.Stem != null) { ClimbStem(a, dt); continue; }
                     if (a.Soldier && !a.Home && Soldier(a, dt)) continue;
-                    // a spider close by: scatter, away from it, fast
+                    // a spider close by: scatter, away from it, fast (a carrying crew lets go of its load)
                     float ds = V2.Dist(spider, new V2(a.X, a.Y));
-                    if (ds < fearR && Math.Abs(spider.Y - a.Y) < 40 && a.Panic <= 0) { a.Panic = M.R(1.2f, 2.2f); a.Dir = a.X < spider.X ? -1 : 1; a.Pause = 0; }
+                    if (ds < fearR && Math.Abs(spider.Y - a.Y) < 40 && a.Panic <= 0) { LeaveCrew(a); a.Panic = M.R(1.2f, 2.2f); a.Dir = a.X < spider.X ? -1 : 1; a.Pause = 0; }
+                    if (a.Haul != null && CrewAnt(a, dt)) continue;
+                    if (a.Grain && Math.Abs(a.X - nestX) > a.DigX && OnNestLedge(a))
+                    {
+                        // a grain of dirt from the digging inside, dropped on the heap
+                        if (crumbs.Count > 40) crumbs.RemoveAt(0);
+                        crumbs.Add(new float[] { a.X - nestX + M.R(-1, 1), 0 }); a.Grain = false; a.Home = true; a.Pause = M.R(0.3f, 0.8f); a.Dir = -a.Dir;
+                    }
+                    if (a.Groom > 0) { a.Groom -= dt; a.Phase += dt * 3; continue; }
                     if (a.Panic > 0) a.Panic -= dt;
                     if (a.Pause > 0) { a.Pause -= dt; a.Phase += dt * 3; continue; }     // stopped: only the antennae move
                     // heading home: turn toward the nest when it's on this ledge
@@ -110,7 +141,9 @@ namespace DeskSpider
                         if (Math.Abs(a.X - nestX) < 3)
                         {
                             a.Gone = true; if (Debug) M.Log("ant went into the nest after " + (int)a.Life + "s");
-                            if (a.Carry != null) { Husks.Remove(a.Carry); a.Carry = null; FoodHome(); }
+                            if (a.Carry != null) { Husks.Remove(a.Carry); a.Carry = null; FoodHome(1, a.FoodX); }
+                            else if (a.Nectar) FoodHome(0.25f, a.FoodX);
+                            if (a.Recruit != null) SendRecruits(a.Recruit);
                             continue;
                         }
                         if (a.Panic <= 0) a.Dir = nestX > a.X ? 1 : -1;
@@ -121,17 +154,28 @@ namespace DeskSpider
                         a.Dir = a.GoalX > a.X ? 1 : -1;
                         if (Math.Abs(a.GoalX - a.X) < 6) { a.HasGoal = false; a.Pause = M.R(0.3f, 0.8f); }
                     }
-                    if (!a.Home && a.Panic <= 0 && !a.HasGoal)
+                    if (!a.Home && a.Panic <= 0 && !a.HasGoal && !a.Grain)
                     {
-                        // foraging: stop-start, the odd change of mind
-                        if (M.Chance(dt * 0.25f)) a.Pause = M.R(0.3f, 1.3f);
-                        else if (M.Chance(dt * (a.Leader ? 0.06f : 0.03f))) a.Dir = -a.Dir;
+                        // a scent trail underfoot: follow it outward, steadily, no dithering
+                        a.TrailT -= dt;
+                        if (a.TrailT <= 0) { a.TrailT = 0.3f; bool was = a.Follow; a.Follow = MarkNear(a, 8) > 0.15f; if (a.Follow && !was && OnNestLedge(a)) a.Dir = a.X >= nestX ? 1 : -1; }
+                        // foraging: stop-start, the odd change of mind, a wash now and then
+                        if (M.Chance(dt * (a.Follow ? 0.08f : 0.25f))) { a.Pause = M.R(0.3f, 1.3f); if (M.Chance(0.25f)) a.Groom = M.R(1, 2.5f); }
+                        else if (!a.Follow && M.Chance(dt * (a.Leader ? 0.06f : 0.03f))) a.Dir = -a.Dir;
+                        if (a.Carry == null && a.Haul == null && Forage(a, dt)) continue;
                         // a husk lying on this ledge: take it home
                         if (a.Carry == null)
                             foreach (var h in Husks)
                                 if (h.Landed && Math.Abs(h.P.X - a.X) < 6 && Math.Abs(h.P.Y - a.Y) < 7 && !Carried(h))
                                 {
-                                    a.Carry = h; a.Home = true; a.Pause = 0.8f; a.Scout = false;
+                                    if (h.Bundle || h.Kind == "moth" || h.Kind == "bee" || h.Kind == "butterfly")
+                                    {
+                                        // too heavy for one: she starts a load and tugs at it
+                                        var L = NewLoad(a, h.Kind, 2 + (h.Kind == "moth" && h.Bundle ? 1 : 0), 1.4f, Canvas.Col(255, 150, 130, 100)); L.H = h; L.Value = 1.5f;
+                                        JoinCrew(a, L); M.Log("an ant found a " + h.Kind + " husk too big to carry alone");
+                                        break;
+                                    }
+                                    a.Carry = h; a.Home = true; a.Pause = 0.8f; a.Scout = false; a.FoodX = a.X;
                                     M.Log("an ant found a husk and is carrying it off");
                                     break;
                                 }
@@ -142,12 +186,17 @@ namespace DeskSpider
                             if (o != a && !o.Falling && o.Delay <= 0 && o.Dir != a.Dir && o.Hwnd == a.Hwnd && Math.Abs(o.Y - a.Y) < 2 && Math.Abs(o.X - a.X) < 6 && o.MetT <= 0)
                             {
                                 a.Pause = o.Pause = M.R(0.25f, 0.6f); a.MetT = o.MetT = 3;
-                                if (o.Home && !a.Home && M.Chance(0.3f)) a.Home = true;          // news from home travels
+                                // one coming home fed tells the other where: off she goes that way
+                                if (o.HasFood && !a.Home && !a.HasGoal && a.Haul == null && M.Chance(0.55f)) { a.HasGoal = true; a.GoalX = o.FoodX; }
+                                else if (a.HasFood && !o.Home && !o.HasGoal && o.Haul == null && M.Chance(0.55f)) { o.HasGoal = true; o.GoalX = a.FoodX; }
+                                else if (o.Home && !a.Home && !a.HasFood && M.Chance(0.3f)) a.Home = true;          // news from home travels
                                 break;
                             }
                     a.Phase += dt * 18;
-                    float speed = (a.Panic > 0 ? 95 : a.Carry != null ? 24 : a.HasGoal ? 44 : 36) * a.Stride + 6 * (float)Math.Sin(a.Phase * 0.31f);
+                    float speed = (a.Panic > 0 ? 95 : a.Carry != null || a.Grain ? 24 : a.HasGoal || a.Recruit != null ? 46 : a.Follow ? 42 : 36) * a.Stride + 6 * (float)Math.Sin(a.Phase * 0.31f);
                     a.X += a.Dir * speed * dt;
+                    // going home with news of food: lay a scent trail behind her
+                    if (a.Home && (a.HasFood || a.Recruit != null)) { a.MarkT -= dt; if (a.MarkT <= 0) { a.MarkT = 0.18f; AddMark(a); } }
                     if (a.X < a.A - 2 || a.X > a.B + 2)
                     {
                         // the end of the ledge: foragers usually turn back; homeward ants off the nest's ledge, and
@@ -179,6 +228,7 @@ namespace DeskSpider
                                 if (room < 200 && (a.Dir > 0 ? nx - l.A : l.B - nx) > room) a.Dir = -a.Dir;   // little ledge left that way: turn and take the long way
                                 if (a.Carry == null)                                                    // it might land right by its husk
                                     foreach (var h in Husks) if (h.Landed && V2.Dist(h.P, new V2(nx, ny)) < 30 && !Carried(h)) { a.Dir = h.P.X > nx ? 1 : -1; break; }
+                                foreach (var L in Loads) if (!L.Gone && !L.Falling && Math.Abs(L.Y - ny) < 3 && Math.Abs(L.X - nx) < 150) { a.HasGoal = true; a.GoalX = L.X; a.Home = false; break; }
                                 break;
                             }
                     a.X = nx; a.Y = ny;
@@ -190,10 +240,12 @@ namespace DeskSpider
                     else { a.Carry.P = new V2(a.X + a.Dir * 4.5f, a.Y - 4.5f); a.Carry.T = Math.Min(a.Carry.T, 40); a.Carry.Landed = true; }
                 }
             }
+            Ants.AddRange(antsBorn); antsBorn.Clear();
             AntsInSilk(dt);
             // lost the way home (the nest's window closed): after a long while they just slip away
             foreach (var a in Ants) if (a.Home && !a.Falling && (nestLost || !nestOpen) && a.Life > a.HomeT + 60) a.Gone = true;
             foreach (var a in Ants) if (a.Gone && a.Carry != null) { a.Carry.Landed = false; a.Carry.Vel = new V2(0, 0); a.Carry = null; }
+            foreach (var a in Ants) if ((a.Gone || a.Falling) && a.Haul != null) LeaveCrew(a);
             int gone = Ants.RemoveAll(a => a.Gone);
             if (Ants.Count == 0 && gone > 0) { nestT = 20; if (Debug) M.Log("the ants have all gone home"); }
             if (Debug && gone > 0) M.Log("ants: " + Ants.Count + " left (" + gone + " gone)");
@@ -210,6 +262,26 @@ namespace DeskSpider
                 scoutT = M.R(70, 200) * (weather ? 1 : 1.8f);
                 if (mild && Ants.Count < 3 && !IsChild) { var a = NewAnt(M.Chance(0.5f) ? 1 : -1); a.Scout = true; a.HomeT = M.R(30, 70); a.Leader = true; Ants.Add(a); if (Debug) M.Log("a scout ant comes out of the hill"); }
             }
+            // foragers go out in little waves on a good day, more when there's food about; the diggers bring out dirt
+            forageT -= dt;
+            if (forageT <= 0)
+            {
+                forageT = M.R(60, 160) * (weather ? 1 : 2.5f);
+                float fx; bool food = FoodNearHill(out fx);
+                if (mild && Ants.Count < 22 && !IsChild)
+                {
+                    int n = 2 + M.Rng.Next(0, 3) + (food ? 2 : 0);
+                    for (int i = 0; i < n; i++) { var a = NewAnt(food && M.Chance(0.7f) ? (fx > nestX ? 1 : -1) : (M.Chance(0.5f) ? 1 : -1)); a.Delay = i * M.R(0.6f, 1.6f); a.HomeT = M.R(60, 150); Ants.Add(a); }
+                    M.Log("ants: " + n + " foragers come out" + (food ? " (there's food about)" : ""));
+                }
+            }
+            digT -= dt;
+            if (digT <= 0)
+            {
+                digT = M.R(6, 16) * (mild ? 1 : 3);
+                if (mild && Ants.Count < 26 && !IsChild) { var a = NewAnt(M.Chance(0.5f) ? 1 : -1); a.Grain = true; a.HomeT = 999; a.DigX = M.R(4, 9) + HillSize * 4; Ants.Add(a); }
+            }
+            for (int i = crumbs.Count - 1; i >= 0; i--) { crumbs[i][1] += dt; if (crumbs[i][1] > 900) crumbs.RemoveAt(i); }
             // a spider right by the hill: the soldiers pour out
             float d = V2.Dist(Sp.Pos, new V2(nestX, nestY));
             if (d < 130 && Sp.Mode == SMode.Walk && defendCd <= 0 && !IsChild && Light > 0.2f)
@@ -274,16 +346,17 @@ namespace DeskSpider
         }
 
         // food reaches the hill: it grows a little, and if there's more lying about a trail goes out for it
-        void FoodHome()
+        void FoodHome(float amount, float fromX)
         {
             if (hillCls == null) return;
-            hillFood += 1;
+            hillFood += amount;
+            if (amount < 0.5f) return;
             if (Debug) M.Log("food reached the anthill (" + hillFood + ")");
             Husk best = null; float bd = 700;
             foreach (var h in Husks) if (h.Landed && !Carried(h) && Math.Abs(h.P.Y - nestY) < 8) { float d = Math.Abs(h.P.X - nestX); if (d < bd) { bd = d; best = h; } }
             if (best == null) return;
             int n = M.Rng.Next(3, 6);
-            for (int i = 0; i < n; i++) { var a = NewAnt(best.P.X > nestX ? 1 : -1); a.HasGoal = true; a.GoalX = best.P.X; a.Delay = i * M.R(0.5f, 1.1f); a.HomeT = M.R(50, 90); Ants.Add(a); }
+            for (int i = 0; i < n; i++) { var a = NewAnt(best.P.X > nestX ? 1 : -1); a.HasGoal = true; a.GoalX = best.P.X; a.Delay = i * M.R(0.5f, 1.1f); a.HomeT = M.R(50, 90); antsBorn.Add(a); }
             M.Log("ants: " + n + " recruits march out after more food");
         }
 
@@ -305,7 +378,7 @@ namespace DeskSpider
             return false;
         }
 
-        bool Carried(Husk h) { foreach (var o in Ants) if (o.Carry == h) return true; return false; }
+        bool Carried(Husk h) { foreach (var o in Ants) if (o.Carry == h) return true; foreach (var L in Loads) if (L.H == h && !L.Gone) return true; return false; }
 
         void Fall(Ant a, float vx, float vy)
         {
@@ -416,8 +489,9 @@ namespace DeskSpider
                 Cv.Ellipse(new V2(nestX, nestY - 0.6f), new V2(1, 0), new V2(0, -1), 2.6f, 1.1f, 10, hole, halo);
                 for (int i = 0; i < 4; i++) { float o = (i < 2 ? -1 : 1) * (3.5f + 1.6f * (i % 2)); Cv.Ellipse(new V2(nestX + o, nestY - 0.8f), new V2(1, 0), new V2(0, -1), 0.9f, 0.7f, 6, dirt, halo); }
             }
-            const float z = 0.62f;
+            const float z = 0.75f;
             DrawAntsOnly(halo, z, body, leg);
+            DrawLoads(halo, z);
         }
 
         // the anthill: a little dome of dug-out grains sitting on the taskbar, with a dark entrance on top and
@@ -439,29 +513,63 @@ namespace DeskSpider
                 Cv.Dot(new V2(nestX + u * hw * 0.9f, nestY - v * H * 0.9f), i % 3 == 0 ? dark : light, 0);
             }
             for (int i = 0; i < 6; i++) { float o = (i % 2 == 0 ? -1 : 1) * (W + 1.5f + 2.2f * (i / 2)); Cv.Dot(new V2(nestX + o, nestY - 0.5f), dirt, halo); }
+            foreach (var c in crumbs) Cv.Dot(new V2(nestX + c[0], nestY - 0.5f), c[1] < 300 ? light : dirt, halo);     // freshly dug grains
             Cv.Ellipse(new V2(nestX, nestY - H + 0.6f), new V2(1, 0), new V2(0, -1), 1.6f + 0.3f * s, 0.9f, 8, hole, 0);
             Cv.Line(new V2(nestX - 1.2f, nestY - H + 0.6f), new V2(nestX + 1.2f, nestY - H + 0.6f), hole, 0);
         }
 
+        // an ant side-on: head with elbowed antennae, a narrow-waisted body and a big gaster; three legs a side moving in
+        // alternating tripods (the far side's drawn fainter). Climbing a stem she's turned along it; carrying, the load
+        // is held up over her head.
         void DrawAntsOnly(uint halo, float z, uint body, uint leg)
         {
+            uint legFar = Canvas.Col(150, 70, 36, 24), grain = Canvas.Col(255, 156, 120, 82), nectar = Canvas.Col(255, 150, 82, 36);
             foreach (var a in Ants)
             {
                 if (a.Delay > 0) continue;
-                V2 f = a.Falling ? new V2((float)Math.Cos(a.Spin), (float)Math.Sin(a.Spin)) * a.Dir : new V2(a.Dir, 0), u = a.Falling ? f.Right() : new V2(0, -1);
-                V2 p = new V2(a.X, a.Y - 3.5f * z + 0.3f * (float)Math.Sin(a.Phase * 0.5f));
-                float s = (float)Math.Sin(a.Phase);
-                for (int k = -1; k <= 1; k++)
+                V2 f, u, p;
+                if (a.Stem != null)
                 {
-                    V2 hip = p + f * (k * 1.6f * z);
-                    float sw = s * (k == 0 ? -1 : 1) * 2f * z;
-                    Cv.Line(hip, hip + f * (k * 1.5f * z + sw) + new V2(0, 3.5f * z), leg, halo);
+                    V2 sd = (a.Stem.Head - a.Stem.Base).Norm(); f = a.ClimbV < 0 ? -sd : sd; u = f.Right(); if (u.X < 0) u = -u;
+                    p = new V2(a.X, a.Y) + u * (2.4f * z);
                 }
-                float ant = a.Pause > 0 ? (float)Math.Sin(a.Phase * 6) * 1.2f : 0;                 // antennae feeling about
-                Cv.Ellipse(p + f * (4.2f * z), f, u, 1.6f * z, 1.4f * z, 8, body, halo);        // head
-                Cv.Line(p + f * (5.5f * z) + u * z, p + f * (7.5f * z) + u * ((2.5f + ant) * z), leg, halo);  // antenna
-                Cv.Ellipse(p + f * (1.2f * z), f, u, 1.8f * z, 1.1f * z, 8, body, halo);        // thorax
-                Cv.Ellipse(p - f * (3f * z) + u * (0.5f * z), f, u, 2.6f * z, 2f * z, 10, body, halo); // gaster
+                else if (a.Falling) { f = new V2((float)Math.Cos(a.Spin), (float)Math.Sin(a.Spin)) * a.Dir; u = f.Right(); p = new V2(a.X, a.Y - 3.2f * z); }
+                else { f = new V2(a.Dir, 0); u = new V2(0, -1); p = new V2(a.X, a.Y - 3.2f * z + 0.25f * (float)Math.Sin(a.Phase * 0.5f)); }
+                bool moving = a.Falling || (a.Pause <= 0 && a.Groom <= 0 && (a.Haul == null || (a.Haul.Moving && a.Haul.Crew.Count >= a.Haul.Need)) && (a.Stem == null || a.Sip <= 0));
+                bool tugging = a.Haul != null && a.Haul.Crew.Count < a.Haul.Need;
+                if (!Cv.Halo || halo != 0)
+                    for (int side = 1; side >= 0; side--)
+                        for (int k = 0; k < 3; k++)
+                        {
+                            float ph = a.Phase + (k == 1 ? 3.14159f : 0) + (side == 1 ? 3.14159f : 0);
+                            float sw = moving ? (float)Math.Sin(ph) * 1.4f : tugging ? (float)Math.Sin(ph) * 0.5f : 0;
+                            float lift = moving ? Math.Max(0, (float)Math.Cos(ph)) * 1.0f : 0;
+                            if (a.Falling) { sw = (float)Math.Sin(ph * 2) * 1.6f; lift = 1.2f; }
+                            V2 hip = p + f * ((0.9f - k * 0.9f) * z) - u * (0.3f * z);
+                            float reach = k == 0 ? 2.5f : k == 1 ? 0.3f : -2.6f;
+                            V2 foot = hip + f * ((reach + sw + (side == 1 ? 0.4f : 0)) * z) - u * ((3.3f - lift) * z);
+                            V2 knee = V2.Lerp(hip, foot, 0.42f) + u * (1.4f * z) + f * ((k == 0 ? 0.6f : k == 2 ? -0.6f : 0) * z);
+                            uint lc = side == 1 ? legFar : leg;
+                            Cv.Line(hip, knee, lc, side == 0 ? halo : 0); Cv.Line(knee, foot, lc, side == 0 ? halo : 0);
+                        }
+                // antennae: a long scape up from the head, then the elbow and the feeling tip
+                float feel = (a.Pause > 0 || a.Sip > 0 || tugging || a.Groom > 0) ? (float)Math.Sin(a.Phase * 6) * 0.9f : (float)Math.Sin(a.Phase * 0.7f) * 0.3f;
+                V2 head = p + f * (3.9f * z);
+                for (int k = 0; k < 2; k++)
+                {
+                    V2 sc = head + f * (0.8f * z) + u * (0.6f * z), el = sc + f * ((0.5f + k * 0.3f) * z) + u * (1.7f * z);
+                    V2 tip = el + f * ((2.0f - k * 0.3f) * z) + u * ((-0.2f + feel * (k == 0 ? 1 : -0.7f)) * z);
+                    if (a.Groom > 0 && k == 0) tip = el + f * (0.4f * z) - u * (1.2f * z);       // drawn down through the forelegs
+                    Cv.Line(sc, el, leg, k == 0 ? halo : 0); Cv.Line(el, tip, leg, k == 0 ? halo : 0);
+                }
+                Cv.Ellipse(head, f, u, 1.5f * z, 1.35f * z, 8, body, halo);
+                Cv.Line(head + f * (1.3f * z), head + f * (2.4f * z) - u * (0.5f * z), leg, 0);                 // mandibles
+                Cv.Ellipse(p + f * (1.2f * z), f, u, 1.9f * z, 1.05f * z, 8, body, halo);                      // thorax
+                Cv.Dot(p - f * (1.1f * z) + u * (0.2f * z), body, halo);                                     // the waist
+                bool full = a.Nectar;
+                Cv.Ellipse(p - f * ((full ? 3.3f : 3.0f) * z) + u * (0.5f * z), f, u, (full ? 3.0f : 2.6f) * z, (full ? 2.4f : 2.0f) * z, 10, full ? nectar : body, halo);
+                if (full && !Cv.Halo) Cv.Dot(p - f * (3.3f * z) + u * (1.0f * z), Canvas.Col(255, 220, 160, 90), 0);   // a shine on the swollen gaster
+                if (a.Grain && !Cv.Halo) Cv.Dot(head + f * (2.6f * z) - u * (0.3f * z), grain, 0);
             }
         }
     }

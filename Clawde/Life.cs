@@ -280,7 +280,7 @@ namespace DeskSpider
 
         public Fly CaughtFresh(Web w)
         {
-            foreach (var f in Flies) if (!f.Dead && !f.Taken && !f.Wrapped && f.Sp != null && f.Sp.W == w) return f;
+            foreach (var f in Flies) if (!f.Dead && !f.Taken && !f.Wrapped && !f.Ignored && f.Sp != null && f.Sp.W == w) return f;   // (not prey it has already decided to leave)
             return null;
         }
     }
